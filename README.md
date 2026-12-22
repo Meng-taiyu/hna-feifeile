@@ -99,9 +99,22 @@ python3 server.py                           # 网页版：地图页「🛰 查�
 
 ## 交互地图「随心航图」（推荐入口）
 
+**在线地址（手机流量可看，含定时实时快照）**：
+
+| 入口 | 说明 |
+|---|---|
+| https://meng-taiyu.github.io/hna-feifeile/ | 官方入口（GitHub Pages，自动部署） |
+| https://testingcf.jsdelivr.net/gh/Meng-taiyu/hna-feifeile@master/web/index.html | 国内镜像 ① |
+| https://gcore.jsdelivr.net/gh/Meng-taiyu/hna-feifeile@master/web/index.html | 国内镜像 ② |
+| https://cdn.jsdelivr.net/gh/Meng-taiyu/hna-feifeile@master/web/index.html | 国内镜像 ③ |
+
+> github.io 在部分运营商网络可达性差；打不开就按顺序换上面三个 jsDelivr 镜像
+>（同一份文件，CDN 缓存会导致实时快照数据最长滞后约半天，页面有标注抓取时间）。
+> 实时「按需查询」仍需 `server.py` 后端，见上文实时查票一节。
+
 ```bash
 python3 build_web.py      # 数据更新后重建
-# 打开 web/index.html —— 双击即可，全离线单文件（约 770KB，含内嵌思源宋体子集）
+# 打开 web/index.html —— 双击即可，全离线单文件（约 970KB，含内嵌思源宋体子集）
 ```
 
 - 全站字体为思源宋体（Noto Serif CJK SC）子集内嵌（构建机需 `pip3 install fonttools brotli`，
