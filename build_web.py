@@ -258,7 +258,7 @@ TEMPLATE = r"""<!DOCTYPE html>
 (function(){
   var T=["dark","radar","synth","brutal","crt"];
   var p=new URLSearchParams(location.search).get("theme");
-  var s=localStorage.getItem("ffl-theme");
+  var s=localStorage.getItem("ffl-theme-v2");
   var t=T.includes(p)?p:(T.includes(s)?s:"crt");
   document.documentElement.dataset.theme=t;
   document.documentElement.setAttribute("data-theme",t);
@@ -1913,7 +1913,7 @@ function bindCtrl(){
     m.querySelectorAll("div").forEach(d=>d.addEventListener("click",()=>{
       const h=document.documentElement;
       h.dataset.theme=d.dataset.t;
-      localStorage.setItem("ffl-theme",d.dataset.t);
+      localStorage.setItem("ffl-theme-v2",d.dataset.t);
       applyThemeColors();
       m.style.display="none";
       toast(THEMES[d.dataset.t].name);
@@ -2206,6 +2206,7 @@ function liveResult(st){
   if(hit.length) setTimeout(()=>toast("🗺 地图上发光的航线 = 查到有票："+hit.slice(0,4).join("、")+(hit.length>4?" 等":""),4200),400);
 }
 /* API 基址：同源 → 已保存的自定义后端（?api= 或面板里填）→ 本机 8000（Pages/文件打开 + 本机后端） */
+let SNAP=null;                   // 服务器定时快照（web/live-snapshot.json），无后端时的保底数据
 let LIVE_API=null;               // "" = 同源；探测成功后粘住
 const liveSaved=()=>localStorage.getItem("ffl-api")||"";
 const liveKey=()=>localStorage.getItem("ffl-key")||"";
@@ -2262,6 +2263,18 @@ $("#live").addEventListener("click",async()=>{
     const b=await apiProbe();
     if(!b){
       const lan="__LANURL__";
+      if(SNAP){
+        // 有定时快照 → 直接展示数据，附后端提示
+        liveResult({results:SNAP.results||[],summary:SNAP.summary||{},error:"",lines:[]});
+        $("#liveout").insertAdjacentHTML("afterbegin",
+          `<div class="err" style="border-color:var(--ac);color:var(--ink2)">
+           📡 以下是<b>最近一次自动快照</b>（${SNAP.generated||"未知时间"} 服务器抓取，每 30 分钟更新，数据为 ${SNAP.date||""}）。<br>
+           要查即时/其他航线/其他日期，需连接本机 server.py——
+           ${lan?`同一 Wi-Fi 直接开 <a href="${lan}" style="color:#9cc4ff">${lan}</a>；`:""}
+           外网设备先建隧道 ssh -L 8000:127.0.0.1:8000 用户@服务器，再刷新本页。</div>`);
+        $("#liveout").scrollIntoView({behavior:"smooth",block:"nearest"});
+        return;
+      }
       $("#liveout").innerHTML=`<div class="err">❌ 这个在线网页连不了实时票——完整版就在你自己的服务器上。<br>
         ${lan?`<a href="${lan}" style="color:#9cc4ff;text-decoration:underline;word-break:break-all">👉 点这里打开服务器完整版（实时查票开箱即用）</a><br>`:""}
         <span style="color:var(--ink3)">同一 Wi-Fi 直接点上面链接；不在同一网络就在任意能 SSH 的电脑上执行
@@ -2386,6 +2399,13 @@ function countUp(el,n,ms=850){
     if(st && (st.results||[]).length){
       LAST_LIVE=st;
       injectBadges(); drawArcs();   // 徽章 + 弧线发光恢复
+    }
+  }).catch(()=>{});
+  // 定时快照（同源静态文件；手机流量打开 Pages 时的保底数据）
+  fetch("live-snapshot.json",{cache:"no-store"}).then(r=>r.ok?r.json():null).then(j=>{
+    if(j && (j.results||[]).length){
+      SNAP=j; LAST_LIVE=j;
+      injectBadges();              // 底表行内直接标注快照余票
     }
   }).catch(()=>{});
   $("#boot").classList.add("off");

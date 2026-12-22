@@ -89,6 +89,14 @@ python3 server.py                           # 网页版：地图页「🛰 查�
 - ⚠️ `data/curl.txt` 含登录凭证，已在 .gitignore，切勿提交或外传
 - 接口实现参考 [shrekcg/hnair-fare-hawk](https://github.com/shrekcg/hnair-fare-hawk)（MIT）
 
+### 手机流量 / 任何网络：定时快照自动上官网
+
+服务器每 30 分钟（systemd user timer `ffl-snapshot.timer`）自动抓取 `data/watchlist.txt` 里的航线
+（每行一条，支持省/市/拼音/别名；每天查「明天」；行尾 `|666,2666` 可限定档位），
+结果推送到 GitHub Pages——**手机流量直接开在线网站就能看最近一次的实时余票快照**（标注抓取时间），
+无需连接服务器后端。在线网站点「查实时余票」连不上后端时，也会自动展示这份快照兜底。
+手动触发：`python3 scripts/live_snapshot.py`。
+
 ## 交互地图「随心航图」（推荐入口）
 
 ```bash
