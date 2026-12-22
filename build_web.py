@@ -236,7 +236,8 @@ TEMPLATE = r"""<!DOCTYPE html>
 <html lang="zh-CN">
 <head>
 <meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, viewport-fit=cover">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, viewport-fit=cover, interactive-widget=resizes-content">
+<meta name="theme-color" content="#0a0f1e">
 <title>随心航图 · 海航飞飞乐票源</title>
 <script>
 /* 主题在渲染前就位，避免闪色；?theme= 直达（dark/graphite/radar/indigo/light） */
@@ -247,6 +248,16 @@ TEMPLATE = r"""<!DOCTYPE html>
   var t=T.includes(p)?p:(T.includes(s)?s:"dark");
   document.documentElement.dataset.theme=t;
   document.documentElement.setAttribute("data-theme",t);
+})();
+/* 手机端判定（渲染前就位）：视口宽度为主；UA / 短边兜底——
+   部分 App 内置浏览器无视 viewport meta（按 980px 排版），媒体查询会失灵 */
+(function(){
+  var mq=matchMedia("(max-width:760px)");
+  var ua=/Mobi|Android|iPhone|iPod|MicroMessenger|MQQBrowser|HeyTapBrowser|HuaweiBrowser/i.test(navigator.userAgent)
+        || Math.min(screen.width||9e9, screen.height||9e9)<=500;
+  function apply(){ document.documentElement.classList.toggle("mob", mq.matches||ua); }
+  apply();
+  try{ mq.addEventListener("change",apply); }catch(e){ if(mq.addListener) mq.addListener(apply); }
 })();
 </script>
 <style>
@@ -324,6 +335,54 @@ html[data-theme="light"] .linkbtn{background:rgba(42,120,214,.12);border-color:r
 html[data-theme="light"] .linkbtn:hover{background:rgba(42,120,214,.24);color:#0f2749}
 html[data-theme="light"] .plane{fill:#17181c}
 html[data-theme="light"] .halo{stroke:#2a78d6}
+/* ── 黑金航图主题（产品色在 #0a0908 上全对校验 PASS）── */
+html[data-theme="gold"]{
+  color-scheme: dark;
+  --bg:#0a0908;
+  --panel:rgba(22,18,10,.82);
+  --panel2:rgba(32,26,14,.88);
+  --line:rgba(212,175,55,.16);
+  --hair:#3a2f14;
+  --ink:#f5ead0; --ink2:#b8a878; --ink3:#7a6c4a;
+  --ac:#d4af37; --ac2:#e8c84a;
+  --bar:#d4af37;
+  --track:#2a2414;
+  --p666:#e85058; --p2666:#8f7bff; --p66666:#9c781c; --p499:#0d9488;
+  --pop:rgba(26,21,10,.96);
+  --gradtop:linear-gradient(180deg,rgba(10,9,8,.9),rgba(10,9,8,.35) 75%,transparent);
+  --gradgrp:linear-gradient(180deg,rgba(22,18,10,.97) 80%,transparent);
+  --provnone:#141006; --grat:#2e2609; --provstroke:#463a12;
+  --apc:#c9b06a; --apcedge:#0a0908; --apl:#b8a878; --aplring:rgba(10,9,8,.72);
+  --hl:#fff3d0; --scroll:#4a3d18; --spintrack:#3a2f14;
+}
+html[data-theme="gold"] #space{background:
+  radial-gradient(1100px 640px at 78% -10%, rgba(212,175,55,.13), transparent 62%),
+  radial-gradient(900px 600px at -12% 108%, rgba(165,106,0,.10), transparent 60%),
+  radial-gradient(700px 460px at 45% 45%, rgba(232,200,74,.05), transparent 65%),
+  var(--bg)}
+html[data-theme="gold"] #logo{background:linear-gradient(135deg,#8f6c1e,#f0d98a);
+  box-shadow:0 4px 18px rgba(212,175,55,.32),inset 0 1px 0 rgba(255,255,255,.2)}
+html[data-theme="gold"] #title h1{background:linear-gradient(90deg,#f5e6b0,#e8c84a 55%,#c89b2e);
+  -webkit-background-clip:text;background-clip:text}
+html[data-theme="gold"] #sugg .sg:hover,html[data-theme="gold"] #sugg .sg.on{background:rgba(212,175,55,.14)}
+html[data-theme="gold"] .sugg .tag.p{color:#f0d98a;background:rgba(212,175,55,.14);border-color:rgba(212,175,55,.4)}
+html[data-theme="gold"] .chip.on{background:rgba(212,175,55,.14)}
+html[data-theme="gold"] .it:hover{background:rgba(212,175,55,.08);border-color:rgba(212,175,55,.25)}
+html[data-theme="gold"] .it .no{color:#f0d98a}
+html[data-theme="gold"] .grp{color:#e8c84a}
+html[data-theme="gold"] .ftag{background:rgba(212,175,55,.12);border-color:rgba(212,175,55,.45);color:#f0d98a}
+html[data-theme="gold"] .ftag i{background:rgba(255,255,255,.1)}
+html[data-theme="gold"] .ftag:hover{background:rgba(232,80,88,.16);border-color:var(--p666);color:#ffd9db}
+html[data-theme="gold"] .ftag:hover i{background:var(--p666);color:#fff}
+html[data-theme="gold"] .qd button.on{color:#0a0908;background:#d4af37;border-color:#d4af37}
+html[data-theme="gold"] .sw input:checked+i{background:rgba(212,175,55,.5);border-color:#d4af37}
+html[data-theme="gold"] .linkbtn{background:rgba(212,175,55,.14);border-color:rgba(212,175,55,.45);color:#f0d98a}
+html[data-theme="gold"] .linkbtn:hover{background:rgba(212,175,55,.28);color:#fff8e0}
+html[data-theme="gold"] .lb{background:rgba(212,175,55,.12);border-color:rgba(212,175,55,.4);color:#f0d98a}
+html[data-theme="gold"] .prov.selF{stroke:#d4af37}
+html[data-theme="gold"] .prov.selT{stroke:#f0d98a}
+html[data-theme="gold"] .plane{fill:#fff8e0}
+html[data-theme="gold"] .halo{stroke:#f0d98a}
 /* ── B「石墨蓝灰」GitHub 风（#161b22 面板，产品色过全对校验） ── */
 html[data-theme="graphite"]{
   color-scheme: dark;
@@ -600,7 +659,7 @@ button{font:inherit;color:inherit}
 #topbar>*{pointer-events:auto}
 #logo{width:34px;height:34px;border-radius:10px;flex:none;display:grid;place-items:center;font-size:17px;
   background:linear-gradient(135deg,#3b74e0,#8f7bff);box-shadow:0 4px 18px rgba(78,142,233,.35),inset 0 1px 0 rgba(255,255,255,.25)}
-#title h1{font-size:17.5px;font-weight:700;letter-spacing:3px;line-height:1.2;
+#title h1{font-size:17.5px;font-weight:700;letter-spacing:5px;line-height:1.2;
   background:linear-gradient(90deg,#9cc4ff,#c4b2ff 55%,#f0b6c8);-webkit-background-clip:text;background-clip:text;color:transparent}
 #title .sub{font-size:11px;color:var(--ink3);margin-top:1px;display:flex;gap:8px;align-items:center;flex-wrap:wrap}
 #title .sub b{color:var(--ink2);font-weight:600}
@@ -697,8 +756,14 @@ body.panel-open #backdrop{display:block}
 #empty{padding:28px 18px;text-align:center;color:var(--ink3);font-size:12.5px;line-height:2}
 #empty .big{font-size:34px;opacity:.6;display:block;margin-bottom:4px}
 .grp{position:sticky;top:-10px;z-index:3;margin:8px -4px 4px;padding:6px 8px;font-size:13px;color:#9cc4ff;
-  font-weight:700;letter-spacing:1px;display:flex;align-items:baseline;gap:7px;
+  font-weight:700;letter-spacing:1px;display:flex;align-items:baseline;gap:7px;cursor:pointer;user-select:none;
   background:var(--gradgrp)}
+.grp .arrow{display:inline-block;width:0;height:0;align-self:center;margin-right:1px;
+  border-left:5px solid currentColor;border-top:4px solid transparent;border-bottom:4px solid transparent;
+  transition:transform .18s;transform:rotate(90deg)}
+.grpwrap.closed .grp .arrow{transform:rotate(0)}
+.grpwrap.closed .grpb{display:none}
+.grp:hover{filter:brightness(1.25)}
 .grp .cnt{font-weight:400;color:var(--ink3);font-size:11px}
 .it{padding:8px 10px;border-radius:var(--r-sm);cursor:pointer;display:flex;flex-wrap:wrap;gap:3px 10px;
   align-items:baseline;transition:background .12s;border:1px solid transparent}
@@ -813,47 +878,59 @@ svg#map.drag{cursor:grabbing}
 @media (max-width:900px){
   #kpi{display:none}
 }
-/* 手机端抽屉把手 */
-#sheetbar{display:none}
-@media (max-width:760px){
-  /* 顶栏压缩为单行 */
-  #topbar{height:50px;padding:0 10px;gap:8px}
-  #logo{width:28px;height:28px;border-radius:8px;font-size:14px}
-  #title h1{font-size:15px;letter-spacing:2px}
-  #title .sub{font-size:10px;max-width:calc(100vw - 92px);flex-wrap:nowrap;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
-  /* 面板 = 底部抽屉（全宽贴底，含安全区） */
-  #panel{left:0;right:0;top:auto;bottom:0;width:auto;max-height:78vh;min-height:240px;
-    transform:translateY(115%);border-radius:16px 16px 0 0;border-bottom:none;
-    padding-bottom:env(safe-area-inset-bottom);transition:transform .3s cubic-bezier(.4,0,.2,1)}
-  body.panel-open #panel{transform:translateY(0)}
-  body.collapsed #panel{transform:translateY(115%)}
-  #sheetbar{display:flex;align-items:center;gap:6px;padding:8px 12px 2px;touch-action:none}
-  #sheetbar i{flex:1;height:4px;border-radius:2px;background:var(--line);max-width:76px;margin:0 auto}
-  #sheetbar button{width:30px;height:30px;border:none;background:transparent;color:var(--ink3);
-    font-size:15px;cursor:pointer;flex:none}
-  #ctrl{padding:10px 12px 10px;gap:9px}
-  /* 搜索纵向排列：出发 / ⇅ / 到达 */
-  #ctrl .row:first-of-type{flex-direction:column;gap:7px}
-  #ctrl .row:first-of-type .fld{width:100%}
-  #swap{width:100%;height:28px;align-self:stretch}
-  #swap i{display:inline-block;transform:rotate(90deg)}
-  /* 输入 16px 防 iOS 聚焦缩放 */
-  .fld input,.tog input[type=date]{font-size:16px}
-  .tog input[type=date]{flex:1;min-width:104px}
-  .orow{row-gap:8px}
-  .qd{flex:1}
-  /* 工具按钮紧凑化 */
-  #tools{top:auto;right:10px;bottom:calc(14px + env(safe-area-inset-bottom));gap:7px;transition:opacity .25s}
-  body.panel-open #tools{opacity:0;pointer-events:none}
-  #tools button{width:36px;height:36px;font-size:14px}
-  #tools button.wide{width:auto;padding:0 10px;font-size:12px;white-space:nowrap}
-  /* 结果滚动 + 实时表格横向滚动 */
-  #res{-webkit-overflow-scrolling:touch;padding:8px 10px 14px}
-  #liveout table{display:block;overflow-x:auto;white-space:nowrap}
-  #stat{padding:8px 12px 10px}
-  #toast{bottom:calc(20px + env(safe-area-inset-bottom))}
-  #legend,#zoomtip,#credit{display:none}
-}
+/* 手机端（视口 ≤760 或 UA/短边判定 → html.mob，见头部脚本；窄 Android WebView 无视
+   viewport meta 时媒体查询会失灵，类名兜底保证仍走抽屉布局） */
+#sheetbar,#fabbar{display:none}
+html.mob #kpi{display:none}
+/* 顶栏压缩为单行 */
+html.mob #topbar{height:50px;padding:0 10px;gap:8px}
+html.mob #logo{width:28px;height:28px;border-radius:8px;font-size:14px}
+html.mob #title h1{font-size:15px;letter-spacing:2px}
+html.mob #title .sub{font-size:10px;max-width:calc(100vw - 92px);display:block;white-space:nowrap;
+  overflow:hidden;text-overflow:ellipsis}
+/* 面板 = 底部抽屉（全宽贴底，含安全区） */
+html.mob #panel{left:0;right:0;top:auto;bottom:0;width:auto;max-height:78vh;min-height:240px;
+  transform:translateY(115%);border-radius:16px 16px 0 0;border-bottom:none;
+  padding-bottom:env(safe-area-inset-bottom);transition:transform .3s cubic-bezier(.4,0,.2,1)}
+body.panel-open #panel{transform:translateY(0)}
+body.collapsed #panel{transform:translateY(115%)}
+html.mob #sheetbar{display:flex;align-items:center;gap:6px;padding:8px 12px 2px;touch-action:none}
+html.mob #sheetbar i{flex:1;height:4px;border-radius:2px;background:var(--line);max-width:76px;margin:0 auto}
+html.mob #sheetbar button{width:30px;height:30px;border:none;background:transparent;color:var(--ink3);
+  font-size:15px;cursor:pointer;flex:none}
+/* 抽屉收起时的悬浮入口（左下角，与右侧工具列对称） */
+html.mob #fabbar{display:flex;position:absolute;left:12px;bottom:calc(14px + env(safe-area-inset-bottom));
+  z-index:16;align-items:center;gap:8px;background:var(--panel);backdrop-filter:blur(14px);
+  border:1px solid var(--line);border-radius:999px;padding:11px 18px;color:var(--ink2);font-size:13px;
+  cursor:pointer;box-shadow:0 6px 20px rgba(3,8,24,.4);transition:opacity .25s}
+body.panel-open #fabbar{opacity:0;pointer-events:none}
+html.mob #ctrl{padding:10px 12px 10px;gap:9px;flex:none}
+/* 搜索纵向排列：出发 / ⇅ / 到达 */
+html.mob #ctrl .row:first-of-type{flex-direction:column;gap:7px}
+html.mob #ctrl .row:first-of-type .fld{width:100%}
+html.mob #swap{width:100%;height:28px;align-self:stretch}
+html.mob #swap i{display:inline-block;transform:rotate(90deg)}
+/* 输入 16px 防 iOS 聚焦缩放；日期行可收缩——min-content 一旦超屏（≤360px 机型），
+   布局视口会被撑爆、整页错位缩放 */
+html.mob .fld input,html.mob .tog input[type=date]{font-size:16px}
+html.mob .tog.dates{flex:1 1 100%;min-width:0}
+html.mob .tog.dates input[type=date]{flex:1 1 0;min-width:0;
+  -webkit-appearance:none;appearance:none}
+html.mob .tog.dates input[type=date]::-webkit-calendar-picker-indicator{
+  display:none;-webkit-appearance:none}   /* 窄屏下图标压字；Android 点框即弹选择器 */
+html.mob .orow{row-gap:8px}
+html.mob .qd{flex:1 1 100%}
+/* 工具按钮紧凑化（右下纵列，抽屉打开时淡出） */
+html.mob #tools{top:auto;right:10px;bottom:calc(14px + env(safe-area-inset-bottom));gap:7px;transition:opacity .25s}
+body.panel-open #tools{opacity:0;pointer-events:none}
+html.mob #tools button{width:36px;height:36px;font-size:14px}
+html.mob #tools button.wide{width:auto;padding:0 10px;font-size:12px;white-space:nowrap}
+/* 结果滚动 + 实时/航线明细表格横向滚动 */
+html.mob #res{-webkit-overflow-scrolling:touch;padding:8px 10px 14px}
+html.mob #liveout table,html.mob #arcdetail table{display:block;overflow-x:auto;white-space:nowrap}
+html.mob #stat{padding:8px 12px 10px}
+html.mob #toast{bottom:calc(64px + env(safe-area-inset-bottom));max-width:calc(100vw - 24px);font-size:12px}
+html.mob #legend,html.mob #zoomtip,html.mob #credit{display:none}
 </style>
 </head>
 <body>
@@ -862,7 +939,7 @@ svg#map.drag{cursor:grabbing}
 <div id="topbar">
   <div id="logo">✈</div>
   <div id="title">
-    <h1 style="letter-spacing:5px">随心航图</h1>
+    <h1>随心航图</h1>
     <div class="sub">海航随心飞 <b>666 / 2666 / 66666</b> · 长龙 <b>499</b>
       ｜ 可售窗口 <b id="win"></b> <span id="bobox"></span></div>
   </div>
@@ -890,7 +967,7 @@ svg#map.drag{cursor:grabbing}
     </div>
     <div class="chips" id="prods"></div>
     <div class="orow">
-      <label class="tog">📅 <input type="date" id="d1" min="__MINDATE__" max="__MAXDATE__"> ~
+      <label class="tog dates">📅 <input type="date" id="d1" min="__MINDATE__" max="__MAXDATE__"> ~
         <input type="date" id="d2" min="__MINDATE__" max="__MAXDATE__"></label>
       <div class="qd" id="qdates"></div>
       <label class="tog" style="margin-left:auto">只看直飞
@@ -943,6 +1020,7 @@ svg#map.drag{cursor:grabbing}
   <button id="zhome" title="复位视图">⌂</button>
 </div>
 
+<button id="fabbar">☰ 航线控制台</button>
 <div id="legend"></div>
 <div id="credit">底表 __GENERATED__ · 数据源 HNA666-flight-map · 页面构建 __BUILD__</div>
 <div id="zoomtip">滚轮缩放 · 拖动平移 · 点省份 / 机场<b>多选</b>出发到达（再点取消） · 点航线看班次</div>
@@ -971,6 +1049,8 @@ window.addEventListener("error",function(e){
 });
 const $ = s => document.querySelector(s);
 const NS = "http://www.w3.org/2000/svg";
+/* 手机端判定（与头部 html.mob 同一来源；UA 兜底时媒体查询不可靠） */
+const isMob = () => document.documentElement.classList.contains("mob");
 async function unpack(id){
   const b = Uint8Array.from(atob(document.getElementById(id).textContent.trim()), c => c.charCodeAt(0));
   const st = new Blob([b]).stream().pipeThrough(new DecompressionStream('gzip'));
@@ -982,6 +1062,7 @@ const hexA = (h,a) => `rgba(${hexRGB(h).join(",")},${a})`;
 /* ── 状态 ── */
 let D, GEO, AIRP;
 let S = {f:[],t:[],prods:new Set(),d1:null,d2:null,direct:false,showAll:false};
+const COLLAPSED=new Set();   // 结果列表里被折叠的出发城市
 let VB, VB0, PROVCITY = {}, ARC_AGG = new Map(), SEL_ARC = null, introDone = false;
 let twRaf = 0, LAST_LIVE = null, LIVE = {timer:null,running:false,dateWarnAt:0};
 
@@ -1003,6 +1084,8 @@ const THEMES = {
            prod:["#e02f3d","#1f4fd8","#eda100","#00a86b"]},
   crt:    {name:"▮ 琥珀终端", ramp:["#241f18","#2b251c","#332c20","#3b3325"], none:"#0f0c08",
            prod:["#e85058","#a371f7","#a56a00","#0d9488"]},
+  gold:   {name:"♛ 黑金航图", ramp:["#33290a","#4d3d10","#6e5818","#93761f"], none:"#141006",
+           prod:["#e85058","#8f7bff","#9c781c","#0d9488"]},
   light:  {name:"☀ 纸上航图", ramp:["#cde2fb","#86b6ef","#5598e7","#2a78d6"], none:"#e7e4da",
            prod:["#2a78d6","#e34948","#eda100","#1baf7a"]}
 };
@@ -1014,6 +1097,8 @@ function applyThemeColors(){
     p.style.fill = b>=0? THEMES[theme()].ramp[b] : THEMES[theme()].none;
   });
   document.querySelectorAll("#prods .chip .dot").forEach((d,i)=>d.style.background=prodCol(i));
+  const tc=document.querySelector('meta[name="theme-color"]');
+  if(tc) tc.content=getComputedStyle(document.documentElement).getPropertyValue("--bg").trim();
   if($("#legend").innerHTML) buildLegend();
   drawArcs();
 }
@@ -1076,7 +1161,7 @@ function addRegion(side,k,v){
   if(added) openSheetIfMobile();   // 手机端：选了出发/到达就弹出结果抽屉
 }
 function openSheetIfMobile(){
-  if(matchMedia("(max-width:760px)").matches) document.body.classList.add("panel-open");
+  if(isMob()) document.body.classList.add("panel-open");
 }
 function dayNum(iso){ return Math.round((new Date(iso+"T00:00:00")-new Date(D.min_date+"T00:00:00"))/86400000); }
 function winDays(){
@@ -1146,7 +1231,8 @@ function fitProj(){
   centerHome();
 }
 function centerHome(){
-  const svg=$("#map"), pw = document.body.classList.contains("collapsed")?0:392+28;
+  /* 手机端抽屉盖在底部、不占地图宽度；桌面端才给左面板让位 */
+  const svg=$("#map"), pw = (isMob()||document.body.classList.contains("collapsed"))?0:392+28;
   const avail = Math.max(200, svg.clientWidth - pw);
   const k = avail/svg.clientWidth;
   VB.x -= VB.w*k*0.5; VB.w += VB.w*k;
@@ -1531,12 +1617,32 @@ function render(spans){
         <span class="rr">${fmtRuns(allflat)}</span>
       </div>`;
     }
-    html+=`<div class="grp">▸ ${c}<span style="color:var(--ink3);font-weight:400;font-size:11px">${provOf[c]||""}</span>
-      <span class="cnt">${gcnt} 班</span></div>`+body;
+    html+=`<div class="grpwrap${COLLAPSED.has(c)?" closed":""}" data-c="${c}">
+      <div class="grp" title="点击折叠 / 展开"><i class="arrow"></i>${c}<span style="color:var(--ink3);font-weight:400;font-size:11px">${provOf[c]||""}</span>
+      <span class="cnt">${gcnt} 班</span></div>
+      <div class="grpb">${body}</div></div>`;
     if(truncated) break;
   }
+  const cities=Object.keys(byCity).sort();
+  const allClosed=cities.length>0&&cities.every(c=>COLLAPSED.has(c));
+  if(cities.length>=3||allClosed)
+    html=`<button class="linkbtn" id="foldall" style="margin:2px 0 8px;padding:4px 12px">${allClosed?"全部展开":"全部折叠"}</button>`+html;
   if(truncated) html+=`<div id="empty" style="padding:14px 10px">已显示前 ${total} 段——请用出发 / 到达 / 产品缩小范围</div>`;
   el.innerHTML=html;
+  el.querySelectorAll(".grpwrap").forEach(w=>{
+    w.querySelector(".grp").addEventListener("click",()=>{
+      const c=w.dataset.c;
+      if(COLLAPSED.has(c)) COLLAPSED.delete(c); else COLLAPSED.add(c);
+      w.classList.toggle("closed");
+      syncFoldBtn(el);
+    });
+  });
+  const fa2=$("#foldall");
+  if(fa2) fa2.addEventListener("click",()=>{
+    const fold=fa2.textContent.includes("折叠");
+    if(fold) cities.forEach(c=>COLLAPSED.add(c)); else COLLAPSED.clear();
+    render(matchSpans());
+  });
   el.querySelectorAll(".it").forEach(it=>{
     it.addEventListener("mouseenter",()=>{
       const [fa,ta]=it.dataset.arc.split("|").map(Number);
@@ -1549,6 +1655,12 @@ function render(spans){
   injectBadges();
 }
 
+function syncFoldBtn(el){
+  const b=el.querySelector("#foldall"); if(!b) return;
+  const ws=[...el.querySelectorAll(".grpwrap")];
+  if(!ws.length) return;
+  b.textContent=ws.every(w=>w.classList.contains("closed"))?"全部展开":"全部折叠";
+}
 function apply(opts={}){
   drawArcs(); render(matchSpans()); markSel(); renderFbar(); updateHint();
   if(opts.focus){
@@ -1598,6 +1710,7 @@ function renderFbar(){
 }
 function resetAll(){
   S={f:[],t:[],prods:new Set(),d1:null,d2:null,direct:false,showAll:false};
+  COLLAPSED.clear();
   $("#from").value="";$("#to").value="";$("#d1").value="";$("#d2").value="";$("#direct").checked=false;
   document.querySelectorAll("#prods .chip").forEach(c=>c.classList.remove("on"));
   document.querySelectorAll("#qdates button").forEach(b=>b.classList.remove("on"));
@@ -1772,7 +1885,12 @@ function bindCtrl(){
       `<div data-t="${k}"><span style="display:inline-block;width:16px;color:var(--ac)">${k===theme()?"✓":""}</span>${t.name}</div>`).join("");
     m.style.display="block";
     const r=e.currentTarget.getBoundingClientRect();
-    m.style.left=Math.min(r.left,innerWidth-180)+"px"; m.style.top=(r.bottom+8)+"px";
+    m.style.left=Math.min(r.left,innerWidth-180)+"px";
+    /* 手机端工具列贴底：下方放不下就往上弹 */
+    let top=r.bottom+8;
+    const mh=m.offsetHeight;
+    if(top+mh>innerHeight-8) top=Math.max(8,r.top-mh-8);
+    m.style.top=top+"px";
     m.querySelectorAll("div").forEach(d=>d.addEventListener("click",()=>{
       const h=document.documentElement;
       h.dataset.theme=d.dataset.t;
@@ -1843,9 +1961,10 @@ function bindCtrl(){
   $("#zhome").addEventListener("click",()=>tweenVB({...VB0},520));
   $("#lucky").addEventListener("click",lucky);
   $("#collapse").addEventListener("click",()=>{
-    if(matchMedia("(max-width:760px)").matches) document.body.classList.toggle("panel-open");
+    if(isMob()) document.body.classList.toggle("panel-open");
     else document.body.classList.toggle("collapsed");
   });
+  $("#fabbar").addEventListener("click",()=>document.body.classList.add("panel-open"));
   $("#backdrop").addEventListener("click",()=>document.body.classList.remove("panel-open"));
   /* 手机端抽屉：✕ 关闭 + 把手下拉关闭 */
   $("#sheetclose").addEventListener("click",()=>document.body.classList.remove("panel-open"));
@@ -1853,6 +1972,7 @@ function bindCtrl(){
     const sb=$("#sheetbar"), pn=$("#panel");
     let sy=null;
     sb.addEventListener("pointerdown",e=>{
+      if(e.target.closest("button")) return;   /* ✕ 自己收 click；捕获会把 click 一起劫走 */
       sy=e.clientY;
       sb.setPointerCapture(e.pointerId);
       pn.style.transition="none";
@@ -1871,6 +1991,26 @@ function bindCtrl(){
     };
     sb.addEventListener("pointerup",sheetUp);
     sb.addEventListener("pointercancel",()=>{sy=null;pn.style.transition="";pn.style.transform="";});
+  }
+  /* iOS 键盘不压缩布局视口：抽屉里输入时把抽屉整体抬到键盘上方（Android 走
+     interactive-widget=resizes-content，innerHeight 已自动收缩，这里算出 0 不干预） */
+  if(window.visualViewport){
+    const vv=window.visualViewport, pn=$("#panel");
+    const kbReset=()=>{ pn.style.maxHeight=""; pn.style.transform=""; };
+    const kbSync=()=>{
+      if(!isMob() || !document.body.classList.contains("panel-open")){ kbReset(); return; }
+      const ae=document.activeElement;
+      const typing=ae&&pn.contains(ae)&&ae.tagName==="INPUT";
+      const kb=Math.round(innerHeight-vv.height-vv.offsetTop);
+      if(typing&&kb>60){
+        pn.style.maxHeight=vv.height+"px";
+        pn.style.transform=`translateY(${-kb}px)`;
+      }else kbReset();
+    };
+    vv.addEventListener("resize",kbSync);
+    vv.addEventListener("scroll",kbSync);
+    document.addEventListener("focusin",()=>setTimeout(kbSync,80));
+    document.addEventListener("focusout",()=>setTimeout(kbReset,120));
   }
   addEventListener("keydown",e=>{
     if(e.key==="Escape"){ hideMenu(); hideTip(); document.body.classList.remove("panel-open"); }
@@ -2219,9 +2359,16 @@ function countUp(el,n,ms=850){
     });
   }
   if(qp.get("direct")==="1"){ S.direct=true; $("#direct").checked=true; }
-  const hasF=!!(q||S.date||S.prods.size||S.direct);
+  const hasF=!!(q||S.d1||S.d2||S.prods.size||S.direct);
   apply({focus:hasF});
   if(hasF) openSheetIfMobile();   // 手机端：带参数直达时弹出结果抽屉
+  // 恢复服务器上已有的实时查询结果（刷新页面后本地 LAST_LIVE 会丢）
+  fetch("/api/live/status").then(r=>r.json()).then(st=>{
+    if(st && (st.results||[]).length){
+      LAST_LIVE=st;
+      injectBadges(); drawArcs();   // 徽章 + 弧线发光恢复
+    }
+  }).catch(()=>{});
   $("#boot").classList.add("off");
   setTimeout(()=>$("#boot").remove(),500);
   setTimeout(()=>$("#zoomtip").classList.add("off"),7000);
