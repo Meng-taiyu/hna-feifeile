@@ -254,12 +254,12 @@ TEMPLATE = r"""<!DOCTYPE html>
 <meta name="theme-color" content="#0a0f1e">
 <title>随心航图 · 海航飞飞乐票源</title>
 <script>
-/* 主题在渲染前就位，避免闪色；?theme= 直达（dark/graphite/radar/indigo/light） */
+/* 主题在渲染前就位，避免闪色；?theme= 直达（dark/radar/synth/brutal/crt）；默认琥珀终端 */
 (function(){
-  var T=["dark","graphite","radar","indigo","synth","brutal","crt","light"];
+  var T=["dark","radar","synth","brutal","crt"];
   var p=new URLSearchParams(location.search).get("theme");
   var s=localStorage.getItem("ffl-theme");
-  var t=T.includes(p)?p:(T.includes(s)?s:"dark");
+  var t=T.includes(p)?p:(T.includes(s)?s:"crt");
   document.documentElement.dataset.theme=t;
   document.documentElement.setAttribute("data-theme",t);
 })();
@@ -552,7 +552,7 @@ html[data-theme="brutal"] .pd,
 html[data-theme="brutal"] .wd,
 html[data-theme="brutal"] .sw i,
 html[data-theme="brutal"] .qd button,
-html[data-theme="brutal"] .tog input[type=date]{
+html[data-theme="brutal"] .tog input[type=date]{color-scheme:dark;
   border:1.4px solid #17181c !important;
 }
 html[data-theme="brutal"] .chip.on{background:#ffdc58}
@@ -737,7 +737,7 @@ body.panel-open #backdrop{display:block}
 /* 行控件 */
 .orow{display:flex;align-items:center;gap:8px;flex-wrap:wrap;font-size:12.5px;color:var(--ink2)}
 .tog{display:inline-flex;align-items:center;gap:7px;cursor:pointer;user-select:none}
-.tog input[type=date]{background:var(--panel2);border:1px solid var(--line);border-radius:8px;color:var(--ink);
+.tog input[type=date]{color-scheme:dark;background:var(--panel2);border:1px solid var(--line);border-radius:8px;color:var(--ink);
   padding:4px 8px;font-size:12px;outline:none}
 .tog input[type=date]:focus{border-color:var(--ac)}
 .sw{position:relative;width:34px;height:19px;flex:none}
@@ -909,7 +909,7 @@ html.mob #title h1{font-size:15px;letter-spacing:2px}
 html.mob #title .sub{font-size:10px;max-width:calc(100vw - 92px);display:block;white-space:nowrap;
   overflow:hidden;text-overflow:ellipsis}
 /* 面板 = 底部抽屉（全宽贴底，含安全区） */
-html.mob #panel{left:0;right:0;top:auto;bottom:0;width:auto;max-height:78vh;min-height:240px;
+html.mob #panel{left:0;right:0;top:auto;bottom:0;width:auto;max-height:70vh;min-height:240px;
   transform:translateY(115%);border-radius:16px 16px 0 0;border-bottom:none;
   padding-bottom:env(safe-area-inset-bottom);transition:transform .3s cubic-bezier(.4,0,.2,1)}
 body.panel-open #panel{transform:translateY(0)}
@@ -926,15 +926,16 @@ html.mob #fabbar{display:flex;position:absolute;left:12px;bottom:calc(14px + env
 body.panel-open #fabbar{opacity:0;pointer-events:none}
 html.mob #ctrl{padding:10px 12px 10px;gap:9px;flex:none}
 /* 搜索纵向排列：出发 / ⇅ / 到达 */
-html.mob #ctrl .row:first-of-type{flex-direction:column;gap:7px}
+html.mob #ctrl .row:first-of-type{position:relative;flex-direction:column;gap:10px}
+html.mob #ctrl .row:first-of-type .fld input{padding-right:46px}
 html.mob #ctrl .row:first-of-type .fld{width:100%}
-html.mob #swap{width:100%;height:28px;align-self:stretch}
-html.mob #swap i{display:inline-block;transform:rotate(90deg)}
+html.mob #swap{position:absolute;right:10px;top:50%;transform:translateY(-50%);width:38px;height:38px;border-radius:50%;flex:none;padding:0;z-index:3}
+html.mob #swap i{display:inline-block}
 /* 输入 16px 防 iOS 聚焦缩放；日期行可收缩——min-content 一旦超屏（≤360px 机型），
    布局视口会被撑爆、整页错位缩放 */
-html.mob .fld input,html.mob .tog input[type=date]{font-size:16px}
+html.mob .fld input,html.mob .tog input[type=date]{color-scheme:dark;font-size:16px}
 html.mob .tog.dates{flex:1 1 100%;min-width:0}
-html.mob .tog.dates input[type=date]{flex:1 1 0;min-width:0;
+html.mob .tog.dates input[type=date]{color-scheme:dark;flex:1 1 0;min-width:0;
   -webkit-appearance:none;appearance:none}
 html.mob .tog.dates input[type=date]::-webkit-calendar-picker-indicator{
   display:none;-webkit-appearance:none}   /* 窄屏下图标压字；Android 点框即弹选择器 */
@@ -1092,24 +1093,18 @@ const THEMES = {
      亮红+暗金的亮度阶梯是色障兜底，勿拉平。ramp = 省份按通航机场数 1/3/6/10+ 的单色阶。 */
   dark:   {name:"✦ 深空蓝", ramp:["#18355c","#1d4170","#235089","#2a62a8"], none:"#101828",
            prod:["#e85058","#8f7bff","#a56a00","#0d9488"]},
-  graphite:{name:"▣ 石墨蓝灰", ramp:["#1f2a38","#243244","#2a3b52","#314862"], none:"#141a22",
-           prod:["#e85058","#a371f7","#a56a00","#0d9488"]},
   radar:  {name:"◎ 塔台琥珀", ramp:["#20262f","#272e39","#2f3743","#37404e"], none:"#12151a",
            prod:["#e85058","#a371f7","#a56a00","#0d9488"]},
-  indigo: {name:"◈ 石墨靛紫", ramp:["#2a2d3f","#31344a","#393d56","#414764"], none:"#1f2029",
-           prod:["#e85058","#8f7bff","#a56a00","#0d9488"]},
   synth:  {name:"🌆 合成波", ramp:["#3a2d5c","#45346a","#51407a","#5e4c8c"], none:"#221a38",
            prod:["#fd3f5e","#9d50e0","#9a6a10","#149cae"]},
   brutal: {name:"🧱 新粗野", ramp:["#ffd9a8","#ffc171","#ffa438","#ff8a1f"], none:"#f3ead8",
            prod:["#e02f3d","#1f4fd8","#eda100","#00a86b"]},
   crt:    {name:"▮ 琥珀终端", ramp:["#241f18","#2b251c","#332c20","#3b3325"], none:"#0f0c08",
-           prod:["#e85058","#a371f7","#a56a00","#0d9488"]},
-  gold:   {name:"♛ 黑金航图", ramp:["#16140f","#1e1a13","#272217","#302a1c"], none:"#0d0b08",
-           prod:["#e85058","#8f7bff","#9c781c","#0d9488"]},
-  light:  {name:"☀ 纸上航图", ramp:["#cde2fb","#86b6ef","#5598e7","#2a78d6"], none:"#e7e4da",
-           prod:["#2a78d6","#e34948","#eda100","#1baf7a"]}
+           prod:["#e85058","#a371f7","#a56a00","#0d9488"]}
 };
-const theme = () => document.documentElement.dataset.theme || "dark";
+if(!THEMES[document.documentElement.dataset.theme])
+  document.documentElement.dataset.theme="crt";  // 清理已删除主题的旧记忆
+const theme = () => document.documentElement.dataset.theme || "crt";
 const prodCol = i => THEMES[theme()].prod[i] || "#888";
 function applyThemeColors(){
   document.querySelectorAll(".prov").forEach(p=>{
