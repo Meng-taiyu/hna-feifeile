@@ -40,7 +40,49 @@ PATCHES = [
         "input[type=date]{",
         "input[type=date]{color-scheme:dark;",
     ),
+    # ── 结果最大化：手机抽屉里结果区可撑满，控制区可收起 ──
+    (
+        "html.mob #res{-webkit-overflow-scrolling:touch;padding:8px 10px 14px}",
+        "html.mob #res{-webkit-overflow-scrolling:touch;padding:8px 10px 14px}\n"
+        "/* 手机端结果最大化（mobile_patch.py） */\n"
+        "html.mob body.res-max #panel{max-height:96vh}\n"
+        "html.mob body.res-max #ctrl{display:none}\n"
+        "html.mob #sheetbar #resbig{width:30px;height:30px;border:none;background:transparent;"
+        "color:var(--ink3);font-size:15px;cursor:pointer;flex:none;line-height:1}",
+    ),
+    (
+        '<div id="sheetbar"><i></i><button id="sheetclose" aria-label="收起面板">✕</button></div>',
+        '<div id="sheetbar"><i></i><button id="resbig" aria-label="结果区放大 / 还原">'
+        '<i>⌃</i></button><button id="sheetclose" aria-label="收起面板">✕</button></div>',
+    ),
 ]
+
+# 附加脚本（追加在 </body> 前，带幂等标记）
+JS_BLOCK = """
+<script>
+(function(){
+  if (window.__fflResBig) return; window.__fflResBig = 1;
+  function mob(){ return document.documentElement.classList.contains("mob"); }
+  var b = document.getElementById("resbig");
+  if (!b) return;
+  function set(on){
+    document.body.classList.toggle("res-max", on);
+    var i = b.querySelector("i"); if (i) i.textContent = on ? "⌄" : "⌃";
+  }
+  b.addEventListener("click", function(){
+    set(!document.body.classList.contains("res-max"));
+  });
+  var res = document.getElementById("res");
+  var t0 = Date.now();
+  if (res && "MutationObserver" in window){
+    new MutationObserver(function(){
+      if (mob() && document.body.classList.contains("panel-open") && Date.now() - t0 > 2500) set(true);
+    }).observe(res, {childList: true, subtree: true});
+  }
+})();
+</script>
+</body>
+"""
 
 
 def main():
@@ -57,6 +99,15 @@ def main():
                 continue
             s = s.replace(old, new)
             changed.append(f"  ✓ patched ×{n}: {old[:36]}…")
+        # 附加脚本（幂等：有标记就跳过）
+        if "__fflResBig" not in s:
+            if "</body>" in s:
+                s = s.replace("</body>", JS_BLOCK, 1)
+                changed.append("  ✓ 已注入结果最大化脚本")
+            else:
+                changed.append("  ⚠️ 找不到 </body>，脚本未注入")
+        else:
+            changed.append("  = 脚本已存在")
         f.write_text(s, encoding="utf-8")
         print(f"{f.name}:")
         print("\n".join(changed))

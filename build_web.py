@@ -552,7 +552,7 @@ html[data-theme="brutal"] .pd,
 html[data-theme="brutal"] .wd,
 html[data-theme="brutal"] .sw i,
 html[data-theme="brutal"] .qd button,
-html[data-theme="brutal"] .tog input[type=date]{color-scheme:dark;
+html[data-theme="brutal"] .tog input[type=date]{color-scheme:dark;color-scheme:dark;
   border:1.4px solid #17181c !important;
 }
 html[data-theme="brutal"] .chip.on{background:#ffdc58}
@@ -737,7 +737,7 @@ body.panel-open #backdrop{display:block}
 /* 行控件 */
 .orow{display:flex;align-items:center;gap:8px;flex-wrap:wrap;font-size:12.5px;color:var(--ink2)}
 .tog{display:inline-flex;align-items:center;gap:7px;cursor:pointer;user-select:none}
-.tog input[type=date]{color-scheme:dark;background:var(--panel2);border:1px solid var(--line);border-radius:8px;color:var(--ink);
+.tog input[type=date]{color-scheme:dark;color-scheme:dark;background:var(--panel2);border:1px solid var(--line);border-radius:8px;color:var(--ink);
   padding:4px 8px;font-size:12px;outline:none}
 .tog input[type=date]:focus{border-color:var(--ac)}
 .sw{position:relative;width:34px;height:19px;flex:none}
@@ -933,9 +933,9 @@ html.mob #swap{position:absolute;right:10px;top:50%;transform:translateY(-50%);w
 html.mob #swap i{display:inline-block}
 /* 输入 16px 防 iOS 聚焦缩放；日期行可收缩——min-content 一旦超屏（≤360px 机型），
    布局视口会被撑爆、整页错位缩放 */
-html.mob .fld input,html.mob .tog input[type=date]{color-scheme:dark;font-size:16px}
+html.mob .fld input,html.mob .tog input[type=date]{color-scheme:dark;color-scheme:dark;font-size:16px}
 html.mob .tog.dates{flex:1 1 100%;min-width:0}
-html.mob .tog.dates input[type=date]{color-scheme:dark;flex:1 1 0;min-width:0;
+html.mob .tog.dates input[type=date]{color-scheme:dark;color-scheme:dark;flex:1 1 0;min-width:0;
   -webkit-appearance:none;appearance:none}
 html.mob .tog.dates input[type=date]::-webkit-calendar-picker-indicator{
   display:none;-webkit-appearance:none}   /* 窄屏下图标压字；Android 点框即弹选择器 */
@@ -948,6 +948,10 @@ html.mob #tools button{width:36px;height:36px;font-size:14px}
 html.mob #tools button.wide{width:auto;padding:0 10px;font-size:12px;white-space:nowrap}
 /* 结果滚动 + 实时/航线明细表格横向滚动 */
 html.mob #res{-webkit-overflow-scrolling:touch;padding:8px 10px 14px}
+/* 手机端结果最大化（mobile_patch.py） */
+html.mob body.res-max #panel{max-height:96vh}
+html.mob body.res-max #ctrl{display:none}
+html.mob #sheetbar #resbig{width:30px;height:30px;border:none;background:transparent;color:var(--ink3);font-size:15px;cursor:pointer;flex:none;line-height:1}
 html.mob #liveout table,html.mob #arcdetail table{display:block;overflow-x:auto;white-space:nowrap}
 html.mob #stat{padding:8px 12px 10px}
 html.mob #toast{bottom:calc(64px + env(safe-area-inset-bottom));max-width:calc(100vw - 24px);font-size:12px}
@@ -975,7 +979,7 @@ html.mob #legend,html.mob #zoomtip,html.mob #credit{display:none}
 <div id="backdrop"></div>
 
 <div id="panel">
-  <div id="sheetbar"><i></i><button id="sheetclose" aria-label="收起面板">✕</button></div>
+  <div id="sheetbar"><i></i><button id="resbig" aria-label="结果区放大 / 还原"><i>⌃</i></button><button id="sheetclose" aria-label="收起面板">✕</button></div>
   <div id="ctrl">
     <div class="row">
       <div class="fld"><label>出发 · 省 / 市 / 别名 / 拼音</label>
@@ -2389,7 +2393,31 @@ function countUp(el,n,ms=850){
   setTimeout(()=>$("#zoomtip").classList.add("off"),7000);
 })();
 </script>
+
+<script>
+(function(){
+  if (window.__fflResBig) return; window.__fflResBig = 1;
+  function mob(){ return document.documentElement.classList.contains("mob"); }
+  var b = document.getElementById("resbig");
+  if (!b) return;
+  function set(on){
+    document.body.classList.toggle("res-max", on);
+    var i = b.querySelector("i"); if (i) i.textContent = on ? "⌄" : "⌃";
+  }
+  b.addEventListener("click", function(){
+    set(!document.body.classList.contains("res-max"));
+  });
+  var res = document.getElementById("res");
+  var t0 = Date.now();
+  if (res && "MutationObserver" in window){
+    new MutationObserver(function(){
+      if (mob() && document.body.classList.contains("panel-open") && Date.now() - t0 > 2500) set(true);
+    }).observe(res, {childList: true, subtree: true});
+  }
+})();
+</script>
 </body>
+
 </html>
 """
 
