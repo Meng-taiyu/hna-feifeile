@@ -1,237 +1,354 @@
 # -*- coding: utf-8 -*-
-"""飞飞乐实时服务 —— 静态页面 + /api/live 实时余票。
+"""本机后端：静态页面 + 实时余票查询 API（网页交互用）。
 
-    python3 server.py            # 监听 0.0.0.0:8000
-    python3 server.py --port 8001 --bind 127.0.0.1
+    python3 server.py                  # 127.0.0.1:8000
+    python3 server.py --interval 45    # 每次请求间隔秒（默认 30）
+    python3 server.py --max-queries 80 # 单次任务查询上限（默认 60）
 
-取代 `python3 -m http.server`：同样的静态服务（web/ 目录，并给 HTML 自动注入
-「实时余票」浮层），外加 /api/live 实时查询接口（复用 live.py 的票据与签名，
-全局 30s 频控 + 3 分钟结果缓存）。
+接口：
+    GET  /                     → web/index.html（及其余静态文件）
+    POST /api/live/start       → {from:[{k,v}...], to:[...], d1, d2,
+                                  products:["666","2666"...], fare:"plus"|"normal"|"both",
+                                  direct, snapshot}
+    GET  /api/live/status      → 进度 + 结果（flights[].products 按档位分列余票/价格）
+    POST /api/live/cancel      → 停止当前任务
 
-安全：接口只暴露「查询」，不暴露票据本身；如需收紧 --bind 127.0.0.1 + SSH 隧道。
+安全：只绑 127.0.0.1（走 SSH 隧道访问）；票据在服务端 data/curl.txt，不下发给浏览器。
 """
 
 import argparse
 import json
 import threading
 import time
+from datetime import date as _date, timedelta
+from datetime import datetime
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
-from urllib.parse import parse_qsl, urlsplit
+from types import SimpleNamespace
+from urllib.parse import urlsplit
 
 BASE = Path(__file__).resolve().parent
-WEB = BASE / "web"
 sys_path = str(BASE)
 import sys  # noqa: E402
 sys.path.insert(0, sys_path)
 
-import live as _live  # noqa: E402
-from live import city_code, make_sign, parse_curl, throttled_curl  # noqa: E402
-from urllib.parse import parse_qsl as _pq  # noqa: E402
+import live  # noqa: E402
+from fff import load  # noqa: E402
+import hna_geo  # noqa: E402
 
-_LOCK = threading.Lock()
-_CACHE = {}
-CACHE_TTL = 180.0
-
-
-def _parse_headers(headers_list):
-    headers = {}
-    for h in headers_list:
-        if ":" in h:
-            k, v = h.split(":", 1)
-            headers[k.strip().lower()] = v.strip()
-    return headers
+WEB = BASE / "web"
+MIME = {".html": "text/html", ".js": "text/javascript", ".css": "text/css",
+        ".json": "application/json", ".png": "image/png", ".svg": "image/svg+xml",
+        ".ico": "image/x-image"}
 
 
-def query_live(o, d, date, normal=False):
-    """带锁+缓存的实时查询，返回解析后的 JSON（可直接给前端）。"""
-    key = (o, d, date, normal)
-    now = time.time()
-    if key in _CACHE and now - _CACHE[key][0] < CACHE_TTL:
-        return {**_CACHE[key][1], "cached": True}
-    with _LOCK:
-        now = time.time()
-        if key in _CACHE and now - _CACHE[key][0] < CACHE_TTL:
-            return {**_CACHE[key][1], "cached": True}
-        url0, headers_list, body = parse_curl()
+# ———————— 任务状态 ————————
+
+
+class LiveJob:
+    def __init__(self):
+        self.lock = threading.Lock()
+        self.running = False
+        self.cancel = False
+        self.thread = None   # 工作线程句柄（用于识别"线程已死但状态卡住"）
+        self.lines = []      # 进度行 {k,total,label,status,msg}
+        self.results = []    # [{fc,tc,prov_f,prov_t,date,flights:[...]}]
+        self.rows = []       # 快照用扁平行
+        self.summary = {}
+        self.error = ""
+        self.date = ""
+
+    def snapshot(self):
+        with self.lock:
+            return {
+                "running": self.running,
+                "lines": list(self.lines[-400:]),
+                "results": list(self.results),
+                "summary": dict(self.summary),
+                "error": self.error,
+                "date": self.date,
+            }
+
+
+JOB = LiveJob()
+CFG = SimpleNamespace(interval=30, max_queries=60, max_days=31)
+DATA, AIRPORTS = None, None
+IATA = {}
+_INDEX = None
+
+
+def prepare():
+    global DATA, AIRPORTS, IATA, _INDEX
+    DATA, AIRPORTS = load()
+    IATA = live.load_iata_map()
+    _INDEX = hna_geo.GeoIndex([a["name"] for a in AIRPORTS])  # 与网页搜索同一套模糊索引
+
+
+def region_cities(regions):
+    """[{k:'p'|'c', v:名}] → 城市集合；v 支持别名/拼音/简名模糊解析。"""
+    city_of = {a["name"]: a["city"] for a in AIRPORTS}
+    provs = {a["province"] for a in AIRPORTS}
+    cities = set(city_of.values())
+    out = set()
+    for r in regions:
+        k, v = r.get("k"), str(r.get("v") or "").strip()
+        if k == "p" and v in provs:
+            out |= {a["city"] for a in AIRPORTS if a["province"] == v}
+        elif k == "c" and v in cities:
+            out.add(v)
+        elif v:  # 模糊兜底：banna / 潮汕 / 简名 等
+            kind, val = _INDEX.resolve(v)
+            if kind == "province" and val in provs:
+                out |= {a["city"] for a in AIRPORTS if a["province"] == val}
+            elif kind == "city" and val in cities:
+                out.add(val)
+            elif kind == "airport":
+                c = city_of.get(val)
+                if c:
+                    out.add(c)
+            elif kind in ("multi", "ambiguous", "unknown") and isinstance(val, list):
+                for item in val:
+                    if item in cities:
+                        out.add(item)
+                    elif item in provs:
+                        out |= {a["city"] for a in AIRPORTS if a["province"] == item}
+    return out
+
+
+def date_list(d1, d2):
+    """(''或ISO, ''或ISO) → ISO 日期列表（≤ max_days）。"""
+    today = _date.today()
+    d1 = d1 or (d2 or "")
+    d2 = d2 or d1
+    if not d1:
+        return [(today + timedelta(days=1)).isoformat()]
+    try:
+        a, b = _date.fromisoformat(d1), _date.fromisoformat(d2)
+    except ValueError:
+        raise ValueError(f"日期格式不对：{d1}~{d2}")
+    if a > b:
+        a, b = b, a
+    days = []
+    cur = a
+    while cur <= b and len(days) < CFG.max_days:
+        days.append(cur.isoformat())
+        cur += timedelta(days=1)
+    return days
+
+
+def run_job(payload):
+    """工作线程：选对 → 逐(对,日期)查询。"""
+    t0 = time.time()
+    try:
+        a_cities = region_cities(payload.get("from") or [])
+        b_cities = region_cities(payload.get("to") or [])
+        if not a_cities or not b_cities:
+            raise ValueError("出发/到达至少各选一个省或市")
+        dates = date_list(payload.get("d1") or "", payload.get("d2") or "")
+        fares = ["plus", "normal"] if payload.get("fare") == "both" else [payload.get("fare") or "plus"]
+        # 前端可能发 "HNA666"/"666" 两种风格 → 归一化为档位名（666/2666/66666/499/普通）
+        tiers_wanted = {t.replace("HNA", "").replace("GJ", "")
+                        for t in (payload.get("products") or [])}
+        tiers_wanted = {t for t in tiers_wanted if t in live.TIER_ORDER} or None
+        args = SimpleNamespace(
+            date=(dates[0], dates[-1]) if len(dates) > 1 else dates[0],
+            product=",".join(payload.get("products") or []) or None,
+            direct=bool(payload.get("direct")),
+        )
+        pairs = live.pick_pairs(DATA, AIRPORTS, a_cities, b_cities, args)
+        combos = [(p[0], d) for p in pairs for d in dates]  # p=((出发,到达),span数)
+        budget = min(len(combos), CFG.max_queries)
+        with JOB.lock:
+            JOB.date = f"{dates[0]}~{dates[-1]}" if len(dates) > 1 else dates[0]
+        if len(combos) > CFG.max_queries:
+            JOB.line(-1, len(combos), "", "warn",
+                     f"组合 {len(combos)} 个超过上限，只查前 {budget} 个（缩小范围或调 server --max-queries）")
+        if len(fares) > 1:
+            JOB.line(-1, len(combos), "", "warn", "both 模式：每个组合发 2 次请求（plus+normal），耗时×2")
+        tpl = live.load_template()
+    except Exception as e:  # noqa: BLE001
+        with JOB.lock:
+            JOB.error = str(e)
+            JOB.running = False
+        return
+
+    ok_pairs, n_flights, seats = set(), 0, 0
+    dyn_interval = CFG.interval  # 自适应间隔：限流翻倍(≤30s)，连续成功逐步降回
+    for k, (pair, day) in enumerate(combos[:budget], 1):
+        if JOB.cancel:
+            with JOB.lock:
+                JOB.summary["cancelled"] = True
+            break
+        f_, t_ = pair
+        dep_i, arr_i = IATA.get(f_), IATA.get(t_)
+        label = f"{f_.split('/')[0]}→{t_.split('/')[0]} {day}"
+        JOB.line(k, budget, label, "start", "")
+        if not dep_i or not arr_i:
+            JOB.line(k, budget, label, "skip", "缺三字码")
+            continue
+        merged = {}
+        dead = None
+        for fi, fare in enumerate(fares):
+            req = live.build_request(tpl, dep_i, arr_i, day, tier=fare, resign=False)
+            try:
+                its = live.fetch_one(req)
+            except live.TicketExpired as e:
+                with JOB.lock:
+                    JOB.error = f"票据失效（{e}）：重新抓包覆盖 data/curl.txt"
+                dead = True
+                break
+            if its is None:
+                dyn_interval = min(dyn_interval * 2, 30)  # 429/网络异常 → 退避
+            else:
+                dyn_interval = max(CFG.interval, dyn_interval // 2)
+            if its:
+                for x in (live.parse_itinerary(it) for it in its):
+                    if not x:
+                        continue
+                    m = merged.get(x["flight"])
+                    if m:
+                        for t, v in x["products"].items():
+                            old = m["products"].get(t)
+                            if old is None or (v["price"] is not None
+                                               and (old["price"] is None or v["price"] < old["price"])):
+                                m["products"][t] = v
+                        m["seats"] = sum(v["seats"] for v in m["products"].values())
+                        ps = [v["price"] for v in m["products"].values() if v["price"] is not None]
+                        m["price"] = min(ps) if ps else None
+                        m["tiers"] = "/".join(t for t in live.TIER_ORDER if t in m["products"])
+                    else:
+                        merged[x["flight"]] = x
+            if fi < len(fares) - 1:
+                time.sleep(dyn_interval)
+        if dead:
+            break
+        flights = sorted(merged.values(), key=lambda x: -x["seats"])
+        flights = live.filter_tiers(flights, tiers_wanted)
+        fc, tc = f_.split("/")[0], t_.split("/")[0]
+        prov_f = next((a["province"] for a in AIRPORTS if a["name"] == f_), "")
+        prov_t = next((a["province"] for a in AIRPORTS if a["name"] == t_), "")
+        with JOB.lock:
+            JOB.results.append({"fc": fc, "tc": tc, "prov_f": prov_f, "prov_t": prov_t,
+                                "date": day, "flights": flights})
+        for f in flights:
+            JOB.rows.append({"fc": fc, "tc": tc, "date": day, **f})
+        if flights:
+            ok_pairs.add((fc, tc))
+            n_flights += len(flights)
+            seats += sum(f["seats"] for f in flights)
+        JOB.line(k, budget, label, "done" if flights else "empty",
+                 f"{len(flights)} 个航班" if flights else "无票")
+        time.sleep(dyn_interval)
+
+    with JOB.lock:
+        JOB.summary.update({
+            "pairs": len(ok_pairs), "flights": n_flights, "seats": seats,
+            "queried": min(k, budget) if combos else 0,
+            "seconds": int(time.time() - t0),
+        })
+        JOB.running = False
+    if payload.get("snapshot") and JOB.rows:
         try:
-            oc, dc = city_code(o), city_code(d)
-        except SystemExit as e:
-            return {"error": str(e)}
-        body["data"]["originDestinations"] = [{
-            "departureDate": date, "destination": dc, "origin": oc,
-            "destinationType": "1", "originType": "1",
-        }]
-        if normal:
-            body["data"].pop("specialZone", None)
-        else:
-            body["data"]["specialZone"] = "ffl"
-        body["common"]["stime"] = int(time.time() * 1000)
-        headers = _parse_headers(headers_list)
-        q = dict(_pq(urlsplit(url0).query))
-        q["hnairSign"] = make_sign(headers, {"token": q["token"]}, body)
-        url = (_live.URL_NORMAL if normal else _live.URL_FFL) + \
-            f"?token={q['token']}&hnairSign={q['hnairSign']}"
-        resp = throttled_curl(url, headers_list, body)
-        if not resp.get("success", True):
-            return {"error": f"{resp.get('errorCode')} {resp.get('errorMessage','')}",
-                    "expired": resp.get("errorCode") == "E00001"}
-        try:
-            od = resp["data"]["originDestinations"][0]
-            flights = []
-            for it in od.get("airItineraries") or []:
-                seg = it["flightSegments"][0]
-                fares = []
-                for p in it.get("airItineraryPrices") or []:
-                    fares.append({
-                        "name": p.get("fareFamilyName") or p.get("fareFamilyCode"),
-                        "price": it.get("minLowPrice"),
-                        "withTax": it.get("minLowPriceWithTax"),
-                        "discount": p.get("discount"),
-                    })
-                flights.append({
-                    "no": seg["operatingAirlineCode"] + seg["flightNumber"],
-                    "airline": (seg.get("marketingAirlineName") or "").replace("新海航 | ", ""),
-                    "ac": seg.get("displayAircraftName", ""),
-                    "dep": seg["departureTime"], "arr": seg["arrivalTime"],
-                    "stops": it.get("stopCitys") or [],
-                    "inventory": str(it.get("inventoryQuantity", "")),
-                    "saleState": it.get("saleState"),
-                    "fares": fares or [{"name": "经济舱", "price": it.get("minLowPrice"),
-                                        "withTax": it.get("minLowPriceWithTax"),
-                                        "discount": None}],
-                })
-            dp = (od.get("departureDates") or [{}])[0]
-            out = {"origin": od.get("origin"), "destination": od.get("destination"),
-                   "date": date, "minPrice": dp.get("minPrice"),
-                   "minPriceWithTax": dp.get("minPriceWithTax"), "flights": flights}
-            _CACHE[key] = (now, out)
-            return {**out, "cached": False}
+            live.live_snapshot(JOB.rows, dates[0])
         except Exception as e:  # noqa: BLE001
-            return {"error": f"解析失败: {e}"}
+            JOB.line(-1, budget, "", "warn", f"快照写入失败：{e}")
 
 
-LIVE_OVERLAY = """
-<style>
-.ffl-live-btn{position:fixed;right:16px;bottom:64px;z-index:99998;background:linear-gradient(135deg,#ff5c5c,#ffb84d);
-  color:#fff;border:none;border-radius:999px;padding:10px 18px;font-size:14px;font-weight:700;cursor:pointer;
-  box-shadow:0 6px 20px #0006}
-.ffl-live-panel{position:fixed;right:16px;bottom:116px;z-index:99999;width:min(400px,92vw);max-height:70vh;
-  overflow:auto;background:#131a2ef8;color:#e8ecff;border:1px solid #2a3560;border-radius:14px;padding:14px;
-  font:13px/1.5 "PingFang SC","Microsoft YaHei",sans-serif;display:none;box-shadow:0 10px 30px #000a}
-.ffl-live-panel h4{margin:0 0 8px;font-size:14px}
-.ffl-live-panel .r{display:flex;gap:6px;margin:6px 0;flex-wrap:wrap}
-.ffl-live-panel input{flex:1;min-width:90px;background:#1a2240;border:1px solid #2a3560;color:#e8ecff;
-  border-radius:8px;padding:7px 9px;font-size:13px;outline:none}
-.ffl-live-panel button.go{width:100%;background:linear-gradient(135deg,#5b8cff,#b48cff);color:#fff;border:none;
-  border-radius:8px;padding:9px;font-size:14px;font-weight:700;cursor:pointer;margin-top:6px}
-.ffl-live-panel .out{margin-top:8px;font-size:12.5px}
-.ffl-live-panel .fl{padding:6px 0;border-bottom:1px dashed #2a3560}
-.ffl-live-panel .fl b{color:#fff}
-.ffl-live-panel .pr{color:#ffb84d;font-weight:700}
-.ffl-live-panel .inv{color:#3ddc97}
-.ffl-live-panel .warn{color:#ff9a9a;font-size:12px}
-.ffl-live-panel .tip{color:#9aa5cf;font-size:11.5px;margin-top:8px}
-</style>
-<button class="ffl-live-btn" id="fflLiveBtn">⚡ 实时余票</button>
-<div class="ffl-live-panel" id="fflLivePanel">
-  <h4>⚡ 实时余票（官方接口·会员价）</h4>
-  <div class="r"><input id="fflO" placeholder="出发（城市/三字码）"><input id="fflD" placeholder="到达"><input id="fflDate" type="date"></div>
-  <button class="go" id="fflGo">查 询</button>
-  <div class="out" id="fflOut"><div class="tip">查指定日期某航线的实时剩余票数与专享价。注意：相邻两次查询间隔约 30 秒（防风控）。</div></div>
-</div>
-<script>
-(function(){
-  var btn=document.getElementById("fflLiveBtn"),pan=document.getElementById("fflLivePanel");
-  btn.addEventListener("click",function(){
-    pan.style.display=pan.style.display==="block"?"none":"block";
-    var di=document.getElementById("fflDate");
-    if(!di.value){var t=new Date(Date.now()+86400000);di.value=t.toISOString().slice(0,10);}
-  });
-  function esc(s){return String(s==null?"":s).replace(/[<>&"]/g,function(c){return{"<":"&lt;",">":"&gt;","&":"&amp;",'"':"&quot;"}[c];});}
-  function go(){
-    var o=document.getElementById("fflO").value.trim(),d=document.getElementById("fflD").value.trim(),
-        dt=document.getElementById("fflDate").value,out=document.getElementById("fflOut");
-    if(!o||!d||!dt){out.innerHTML='<span class="warn">出发/到达/日期都要填</span>';return;}
-    out.innerHTML="查询中…（防风控频控，最长等 30 秒）";
-    fetch("/api/live?o="+encodeURIComponent(o)+"&d="+encodeURIComponent(d)+"&date="+dt)
-      .then(function(r){return r.json();})
-      .then(function(j){
-        if(j.error){
-          out.innerHTML='<span class="warn">'+esc(j.error)+(j.expired?"<br>→ 票据过期：重抓一条 airLowFareSearch 发给 AI 更新":"")+"</span>";
-          return;
-        }
-        var h=(j.cached?"<div class='tip'>（3 分钟内缓存）</div>":"")+
-          "<div>最低 <b class='pr'>¥"+esc(j.minPrice)+"</b>（含税 ¥"+esc(j.minPriceWithTax)+"）</div>";
-        if(!j.flights||!j.flights.length){h+="<div class='tip'>该日期无航班返回</div>";}
-        j.flights.forEach(function(f){
-          h+="<div class='fl'><b>"+esc(f.no)+"</b> "+esc(f.airline)+" "+esc(f.ac)+"<br>"+
-             esc(f.dep)+"→"+esc(f.arr)+" "+(f.stops&&f.stops.length?"经停"+esc(f.stops.join("/")):"直飞")+
-             " ｜ <span class='inv'>库存 "+esc(f.inventory==="A"?"≥9":f.inventory)+" 张</span>";
-          f.fares.forEach(function(p){
-            h+="<br><span class='pr'>¥"+esc(p.price)+"</span>（含税 ¥"+esc(p.withTax)+"）"+esc(p.name||"")+
-               (p.discount?" "+(parseFloat(p.discount)*10).toFixed(1)+"折":"");
-          });
-          h+="</div>";
-        });
-        out.innerHTML=h;
-      })
-      .catch(function(e){
-        out.innerHTML='<span class="warn">请求失败：'+esc(e)+'<br>如果本页是 file:// 打开的，请改用 http://服务器IP:8000/ 访问</span>';
-      });
-  }
-  document.getElementById("fflGo").addEventListener("click",go);
-  ["fflO","fflD","fflDate"].forEach(function(id){
-    document.getElementById(id).addEventListener("keydown",function(e){if(e.key==="Enter")go();});
-  });
-})();
-</script>
-"""
+def _add_line(self, k, total, label, status, msg):
+    with self.lock:
+        self.lines.append({"k": k, "total": total, "label": label, "status": status, "msg": msg})
+
+
+LiveJob.line = _add_line
+
+
+def _safe_run(payload):
+    """线程兜底：任何逃逸异常都打印堆栈并把 running 复位，绝不卡死状态。"""
+    try:
+        run_job(payload)
+    except Exception:  # noqa: BLE001
+        import traceback
+        traceback.print_exc()
+        with JOB.lock:
+            if not JOB.error:
+                JOB.error = "任务异常中断（详见服务端日志 /tmp/fff-server.log）"
+            JOB.running = False
+
+
+# ———————— HTTP ————————
 
 
 class Handler(BaseHTTPRequestHandler):
-    def log_message(self, fmt, *args):  # 安静一点
+    def log_message(self, fmt, *args):  # 安静模式
         pass
 
-    def _send(self, code, body, ctype="text/html; charset=utf-8"):
+    def _send(self, code, body, ctype="application/json; charset=utf-8"):
         self.send_response(code)
         self.send_header("Content-Type", ctype)
         self.send_header("Content-Length", str(len(body)))
+        self.send_header("Cache-Control", "no-store")  # 页面更新即时生效，防旧缓存
         self.end_headers()
         self.wfile.write(body)
 
+    def _json(self, obj, code=200):
+        self._send(code, json.dumps(obj, ensure_ascii=False).encode("utf-8"))
+
     def do_GET(self):
-        parts = urlsplit(self.path)
-        qs = dict(parse_qsl(parts.query))
-        if parts.path == "/api/live":
-            o, d, date = qs.get("o", "").strip(), qs.get("d", "").strip(), qs.get("date", "").strip()
-            if not (o and d and date):
-                self._send(200, json.dumps({"error": "参数：o=出发 d=到达 date=YYYY-MM-DD"},
-                                           ensure_ascii=False).encode())
-                return
-            out = query_live(o, d, date, normal=qs.get("normal") == "1")
-            self._send(200, json.dumps(out, ensure_ascii=False).encode())
+        path = urlsplit(self.path).path
+        if path == "/api/live/status":
+            self._json(JOB.snapshot())
             return
-        path = parts.path.lstrip("/") or "index.html"
-        f = (WEB / path).resolve()
-        if not str(f).startswith(str(WEB.resolve())) or not f.is_file():
+        f = WEB / (path.lstrip("/") or "index.html")
+        if not f.exists() or not f.is_file() or ".." in path:
             self._send(404, b"not found", "text/plain")
             return
-        blob = f.read_bytes()
-        if f.suffix == ".html" and b"</body>" in blob:
-            blob = blob.replace(b"</body>", LIVE_OVERLAY.encode("utf-8") + b"</body>", 1)
-        ctype = {".html": "text/html; charset=utf-8", ".js": "text/javascript",
-                 ".css": "text/css", ".json": "application/json"}.get(f.suffix, "application/octet-stream")
-        self._send(200, blob, ctype)
+        self._send(200, f.read_bytes(), MIME.get(f.suffix, "application/octet-stream"))
+
+    def do_POST(self):
+        if self.path != "/api/live/start" and self.path != "/api/live/cancel":
+            self._send(404, b"not found", "text/plain")
+            return
+        if self.path == "/api/live/cancel":
+            JOB.cancel = True
+            with JOB.lock:  # 线程已死时 cancel 也能立刻解锁
+                if JOB.thread is not None and not JOB.thread.is_alive():
+                    JOB.running = False
+                    JOB.summary["cancelled"] = True
+            self._json({"ok": True})
+            return
+        try:
+            n = int(self.headers.get("Content-Length") or 0)
+            payload = json.loads(self.rfile.read(n) or b"{}")
+        except (ValueError, json.JSONDecodeError):
+            self._json({"ok": False, "error": "请求体不是 JSON"}, 400)
+            return
+        with JOB.lock:
+            # 线程已死但 running 卡住 → 自动接管，绝不永久 409
+            if JOB.running and JOB.thread is not None and not JOB.thread.is_alive():
+                JOB.running = False
+            if JOB.running:
+                self._json({"ok": False, "error": "已有查询在进行，请等它结束或先停止"}, 409)
+                return
+            JOB.__dict__.update(lines=[], results=[], rows=[], summary={}, error="",
+                                cancel=False, running=True, date="")
+        th = threading.Thread(target=_safe_run, args=(payload,), daemon=True)
+        with JOB.lock:
+            JOB.thread = th
+        th.start()
+        self._json({"ok": True})
 
 
 def main():
-    ap = argparse.ArgumentParser()
+    ap = argparse.ArgumentParser(description="飞飞乐本机服务（静态页 + 实时余票 API）")
     ap.add_argument("--port", type=int, default=8000)
-    ap.add_argument("--bind", default="0.0.0.0")
-    args = ap.parse_args()
-    srv = ThreadingHTTPServer((args.bind, args.port), Handler)
-    print(f"✅ http://{args.bind}:{args.port}/  静态=web/ + /api/live 实时余票（30s 频控，3min 缓存）")
+    ap.add_argument("--interval", type=float, default=0.1, help="每次请求间隔秒（默认 0.1；瓶颈是接口延迟，被限流会自动退避）")
+    ap.add_argument("--max-queries", type=int, default=60, help="单次任务查询上限（默认 60）")
+    a = ap.parse_args()
+    CFG.interval = max(0.1, a.interval)
+    CFG.max_queries = a.max_queries
+    prepare()
+    srv = ThreadingHTTPServer(("127.0.0.1", a.port), Handler)
+    print(f"✅ http://127.0.0.1:{a.port}  （频控 {CFG.interval}s，单任务上限 {CFG.max_queries} 次查询）")
     srv.serve_forever()
 
 

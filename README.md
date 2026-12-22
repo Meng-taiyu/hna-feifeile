@@ -1,5 +1,7 @@
 # hna-feifeile · 海航飞飞乐票源查询与统计
 
+网页交互地图「**随心航图**」（`python3 build_web.py` 生成，见文末）。
+
 查海航「飞飞乐 / 随心飞」（666 / 2666 / 66666 / 长龙499）的**航线票源**。
 解决「查询工具只能城市到城市」的问题：**省→市、省→省、模糊别名、拼音全拼/首字母** 一条命令查全部有航线的航班，并出统计。
 
@@ -62,18 +64,32 @@ python3 stats.py --snapshot     # 写 snapshots/快照并与上次对比（新�
 | `fff.py` | 查询 CLI |
 | `stats.py` | 统计＋快照 |
 | `build_web.py` | 生成自包含交互地图 `web/index.html` |
+| `live.py` | 实时余票查询 CLI（按产品档位 666/2666/… 分列） |
+| `server.py` | 本机服务：网页实时查票 API（只绑 127.0.0.1） |
 | `data/fm.html` | 上游原始页面（内嵌 gzip+base64 底表） |
 | `snapshots/` | 日期快照（趋势对比） |
 
-## 实时查票（未接，票源底表 ≠ 当天余票）
+## 实时查票（已接 · 票源底表 ≠ 当天余票）
 
-底表回答「**哪些航线哪些天有票**」；某天**剩几张**/价格要打官方实时接口
-`POST https://app.hnair.com/ticket/lfs/ffl/airLowFareSearch`，需登录态票据（token/cookie，抓包获取）。
+底表回答「哪些航线哪些天有票」；**当天剩几张/价格**走官方实时接口（30 秒频控防风控），
+结果**按产品档位分列**：666 / 2666 / 66666 / 499 / 普通各自独立的余票与价格。
 
-要接的话：手机/电脑浏览器开 `m.hnair.com` 查一次飞飞乐航线 → F12 → 该请求右键 Copy as cURL → 存成 `data/curl.txt`，
-我可以照 [shrekcg/hnair-fare-hawk](https://github.com/shrekcg/hnair-fare-hawk) 的 fetcher（30 秒频控防风控）加一个 `live.py` 批量查余票。
+```bash
+python3 live.py --check                     # 验证票据（查一对，顺带打印档位识别结果）
+python3 live.py 广东→云南 --date 2027-01-28 # 输出如：666 余8 ¥666 ｜ 2666 余3 ¥2666
+python3 live.py 广州→bj --fare both         # plus（会员专享）+ normal（普通票价）两档都查
+python3 live.py 广东→云南 --product 666,2666 --snapshot   # 只看这两档 + 快照对比
+python3 server.py                           # 网页版：地图页「🛰 查实时余票」按钮（127.0.0.1:8000）
+```
 
-## 交互地图（推荐入口）
+- 档位识别：PLUS 专享端点 `ffl/airLowFareSearch` 返回的 `fareFamilyName` 带「666/2666海航PLUS会员专享」；
+  普通票据可直接派生专享请求（共用 token，改 payload 后 E00001 会自动重签重试）
+- CSV/快照分档位列：`余666 价666 余2666 价2666 …`，快照自动与上次对比新增/消失/变化
+- 票据几天会过期：报「票据失效」时重新抓包覆盖 `data/curl.txt`
+- ⚠️ `data/curl.txt` 含登录凭证，已在 .gitignore，切勿提交或外传
+- 接口实现参考 [shrekcg/hnair-fare-hawk](https://github.com/shrekcg/hnair-fare-hawk)（MIT）
+
+## 交互地图「随心航图」（推荐入口）
 
 ```bash
 python3 build_web.py      # 数据更新后重建
@@ -92,3 +108,25 @@ python3 build_web.py      # 数据更新后重建
 - 滚轮/双击/按钮缩放、拖动平移、双指捏合；🎲 手气不错随机抽一条航线
 - 手机浏览器可用（面板变底部抽屉）
 - 产品配色经过色觉障碍（CVD）全对校验，勿随手改
+
+## 交互升级（2026-12-22）
+
+- **多选出发/到达**：地图点省份/机场可连续加多个（再点取消），搜索框回车同样是"追加"；顶部筛选栏每个条件可单独移除
+- **日期范围**：📅 两个日期框（起~止），底表列表自动只显示窗口内的可飞段；快捷按钮（今天/明天/周六）点选当天
+- **主题切换**：右上 ◐ 按钮弹出菜单，8 套主题任选（✦ 深空蓝 / ▣ 石墨蓝灰 GitHub 风 / ◎ 塔台琥珀 FR24 风 /
+  ◈ 石墨靛紫 Linear 风 / 🌆 合成波 SynthWave'84 / 🧱 新粗野 Neo-Brutalism / ▮ 琥珀终端 CRT / ☀ 纸上航图 浅色），
+  记忆在浏览器，`?theme=radar` 可直达；每套的产品档位色均按各自面板底色通过 CVD 全对校验
+- **实时余票**（需本机后端）：面板「🛰 查实时余票」按钮 → 按当前筛选（含多选与日期范围）逐机场对×逐天调海航官方接口
+  - 后端：`python3 server.py`（127.0.0.1:8000，静态页 + `/api/live/start|status|cancel`，30s 频控、单任务 60 次上限）
+  - 票据：`data/curl.txt`（抓包 Copy as cURL 存入，**已在 .gitignore**）；失效时页面会提示重抓
+  - 结果注入：底表列表行内直接标注「日期 余票N ¥P」徽章；面板下方给完整表格与统计汇总；可勾选存快照对比趋势
+
+## 实时余票 CLI（server 之外也可单独用）
+
+```bash
+python3 live.py 广东→云南 --date 2027-01-20~2027-02-05   # 模糊搜索 + 日期范围
+python3 live.py 广州→北京 --limit 10 --max-queries 30    # 控量
+python3 live.py --check                                  # 验证票据
+python3 live.py 广东→云南 --dry-run                      # 只看会查哪些对
+python3 live.py 广东→云南 --snapshot --csv live.csv      # 落盘对比
+```

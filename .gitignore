@@ -1,3 +1,6 @@
+__pycache__/
+*.pyc
+logs/
+nohup.out
+# 登录票据，绝不提交
 data/curl.txt
-credentials_cache.json
-data/live_cache/
