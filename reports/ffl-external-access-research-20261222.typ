@@ -510,7 +510,8 @@ sed -i 's/OnUnitActiveSec=.*/OnUnitActiveSec=10min/' \
   ~/.config/systemd/user/ffl-snapshot.timer && systemctl --user daemon-reload
 
 # 2. 快照推送后主动 purge jsDelivr（消除最长半天的镜像滞后）
-curl -X POST "https://purge.jsdelivr.net/gh/Meng-taiyu/hna-feifeile@master/web/live-snapshot.json"
+#    注意：purge 接口用 GET 即可（2026-12-22 实测返回 status: finished）
+curl "https://purge.jsdelivr.net/gh/Meng-taiyu/hna-feifeile@master/web/live-snapshot.json"
 #    → 并入 scripts/live_snapshot.py 末尾执行
 ```
 
