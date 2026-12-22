@@ -813,14 +813,46 @@ svg#map.drag{cursor:grabbing}
 @media (max-width:900px){
   #kpi{display:none}
 }
+/* 手机端抽屉把手 */
+#sheetbar{display:none}
 @media (max-width:760px){
-  #panel{left:10px;right:10px;top:auto;bottom:10px;width:auto;max-height:62vh;transform:translateY(115%)}
+  /* 顶栏压缩为单行 */
+  #topbar{height:50px;padding:0 10px;gap:8px}
+  #logo{width:28px;height:28px;border-radius:8px;font-size:14px}
+  #title h1{font-size:15px;letter-spacing:2px}
+  #title .sub{font-size:10px;max-width:calc(100vw - 92px);flex-wrap:nowrap;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+  /* 面板 = 底部抽屉（全宽贴底，含安全区） */
+  #panel{left:0;right:0;top:auto;bottom:0;width:auto;max-height:78vh;min-height:240px;
+    transform:translateY(115%);border-radius:16px 16px 0 0;border-bottom:none;
+    padding-bottom:env(safe-area-inset-bottom);transition:transform .3s cubic-bezier(.4,0,.2,1)}
   body.panel-open #panel{transform:translateY(0)}
   body.collapsed #panel{transform:translateY(115%)}
-  #tools{top:64px}
-  #legend{display:none}
-  #zoomtip{display:none}
-  #credit{display:none}
+  #sheetbar{display:flex;align-items:center;gap:6px;padding:8px 12px 2px;touch-action:none}
+  #sheetbar i{flex:1;height:4px;border-radius:2px;background:var(--line);max-width:76px;margin:0 auto}
+  #sheetbar button{width:30px;height:30px;border:none;background:transparent;color:var(--ink3);
+    font-size:15px;cursor:pointer;flex:none}
+  #ctrl{padding:10px 12px 10px;gap:9px}
+  /* 搜索纵向排列：出发 / ⇅ / 到达 */
+  #ctrl .row:first-of-type{flex-direction:column;gap:7px}
+  #ctrl .row:first-of-type .fld{width:100%}
+  #swap{width:100%;height:28px;align-self:stretch}
+  #swap i{display:inline-block;transform:rotate(90deg)}
+  /* 输入 16px 防 iOS 聚焦缩放 */
+  .fld input,.tog input[type=date]{font-size:16px}
+  .tog input[type=date]{flex:1;min-width:104px}
+  .orow{row-gap:8px}
+  .qd{flex:1}
+  /* 工具按钮紧凑化 */
+  #tools{top:auto;right:10px;bottom:calc(14px + env(safe-area-inset-bottom));gap:7px;transition:opacity .25s}
+  body.panel-open #tools{opacity:0;pointer-events:none}
+  #tools button{width:36px;height:36px;font-size:14px}
+  #tools button.wide{width:auto;padding:0 10px;font-size:12px;white-space:nowrap}
+  /* 结果滚动 + 实时表格横向滚动 */
+  #res{-webkit-overflow-scrolling:touch;padding:8px 10px 14px}
+  #liveout table{display:block;overflow-x:auto;white-space:nowrap}
+  #stat{padding:8px 12px 10px}
+  #toast{bottom:calc(20px + env(safe-area-inset-bottom))}
+  #legend,#zoomtip,#credit{display:none}
 }
 </style>
 </head>
@@ -845,6 +877,7 @@ svg#map.drag{cursor:grabbing}
 <div id="backdrop"></div>
 
 <div id="panel">
+  <div id="sheetbar"><i></i><button id="sheetclose" aria-label="收起面板">✕</button></div>
   <div id="ctrl">
     <div class="row">
       <div class="fld"><label>出发 · 省 / 市 / 别名 / 拼音</label>
@@ -1040,6 +1073,10 @@ function addRegion(side,k,v){
   toast((side==="f"?"✈ 出发":"◉ 到达")+(added?" ＋ ":" － ")+v
     +"　｜ 已选 "+arr.length+" 个",1900);
   apply();
+  if(added) openSheetIfMobile();   // 手机端：选了出发/到达就弹出结果抽屉
+}
+function openSheetIfMobile(){
+  if(matchMedia("(max-width:760px)").matches) document.body.classList.add("panel-open");
 }
 function dayNum(iso){ return Math.round((new Date(iso+"T00:00:00")-new Date(D.min_date+"T00:00:00"))/86400000); }
 function winDays(){
@@ -1209,8 +1246,15 @@ function drawMap(){
       c.setAttribute("cx",x.toFixed(1)); c.setAttribute("cy",y.toFixed(1)); c.setAttribute("r",2.4);
       c.setAttribute("class","apc"); c.dataset.k=k; c.dataset.city=city;
       c.addEventListener("click",e=>{e.stopPropagation();provMenu(e,city,"c",true);});
-      c.addEventListener("mousemove",e=>showTip(e,`<div class="t">${city} · ${prov}</div>
-        <div class="s">${name}</div><div class="s m">点击 → 加入出发 / 到达（可多选）</div>`));
+      c.addEventListener("mousemove",e=>{
+        const lv=liveForCity(city);
+        const lvs=lv? `<div class="s m" style="color:var(--ink)">🛰 `+
+          lv.sum.slice(0,3).map(([k,v])=>
+            `${k} 余${v.s}${isFinite(v.p)?" ¥"+v.p:""} (${v.d.length}天)`).join(" ｜ ")+
+          (lv.sum.length>3?` <span style="color:var(--ink3)">+${lv.sum.length-3}条</span>`:"")+`</div>` : "";
+        showTip(e,`<div class="t">${city} · ${prov}</div>
+        <div class="s">${name}</div>${lvs}<div class="s m">点击 → 加入出发 / 到达${lv?" / 查看实时明细":""}</div>`);
+      });
       c.addEventListener("mouseleave",hideTip);
       gap.appendChild(c);
       if(!gap.querySelector(`[data-c="${city}"]`)){
@@ -1242,6 +1286,60 @@ function liveForArc(fa,ta){
     else if(reg){ dates[r.date]={s:0, p:null, reg:true}; }
   }
   return n?{dates,seats,n}:null;
+}
+/* 城市 → 实时余票聚合（有飞飞乐票的航线，按余票排序） */
+function liveForCity(city){
+  if(!LAST_LIVE||!LAST_LIVE.results) return null;
+  const agg={};
+  for(const r of LAST_LIVE.results){
+    const out=r.fc===city, inn=r.tc===city;
+    if(!out&&!inn||!(r.flights||[]).length) continue;
+    const other=out?r.tc:r.fc;
+    let s=0, minp=Infinity, has=false;
+    for(const f of r.flights){
+      const fp=fflPrice(f);
+      if(fp!=null){ has=true; s+=f.seats||0; if(fp<minp) minp=fp; }
+    }
+    if(!has) continue;
+    const k=(out?"→":"←")+other;
+    if(!agg[k]) agg[k]={s:0,p:Infinity,d:[]};
+    agg[k].s+=s; if(minp<agg[k].p) agg[k].p=minp;
+    agg[k].d.push(r.date.slice(5));
+  }
+  const entries=Object.entries(agg).sort((a,b)=>b[1].s-a[1].s);
+  return entries.length?{sum:entries}:null;
+}
+/* 点击城市 → 面板下方展开该城市全部有票航线的实时明细 */
+function renderCityDetail(city){
+  const head=`<div class="hd">🛰 ${city} 实时余票明细<span class="x" onclick="this.closest('#arcdetail').innerHTML=''">收起 ✕</span></div>`;
+  if(!LAST_LIVE||!LAST_LIVE.results)
+    return head+`<div class="ph">还没有实时数据——点「🛰 查实时余票」后再点城市，这里显示与该城市相关的全部有票航线明细。</div>`;
+  let body="";
+  for(const r of LAST_LIVE.results){
+    if(r.fc!==city&&r.tc!==city) continue;
+    const fls=[...(r.flights||[])].sort((a,b)=>(fflPrice(b)!=null)-(fflPrice(a)!=null)||b.seats-a.seats);
+    if(!fls.length) continue;
+    body+=`<div class="grp" style="position:static;padding:4px 2px;margin:6px -4px 0">✈ ${r.fc} → ${r.tc} · ${r.date}</div>
+      <table><tr><th>航班</th><th>时刻</th><th>类型</th><th>余票</th><th>档位</th><th>价格</th></tr>`+
+      fls.map(f=>{
+        const fp=fflPrice(f), rp=regPrice(f);
+        return `<tr${fp==null?' style="opacity:.62"':""}><td class="no">${f.flight}</td><td>${f.dep}-${f.arr}</td>
+        <td>${f.stop||""}</td><td class="seats">${f.seats}</td>
+        <td>${sortedProducts(f).map(([t,v])=>{
+          if(isFFL(t)){
+            const pc=(D.products.find(p=>p[1]===t)||[])[2]||"#8b98c4";
+            return `<span style="white-space:nowrap"><i class="dot" style="display:inline-block;width:7px;height:7px;border-radius:50%;background:${pc};margin-right:5px;vertical-align:1px"></i><b style="color:var(--ink)">${t}</b> 余${v.seats}${v.price!=null?" ¥"+v.price:""}</span>`;
+          }
+          return `<span style="white-space:nowrap;color:var(--ink3)">普通 余${v.seats}${v.price!=null?" ¥"+v.price:""}</span>`;
+        }).join("<br>")}</td>
+        <td>${fp!=null?`<b style="color:var(--ac)">¥${fp}</b>`:"—"}${rp!=null?`<span style="color:var(--ink3);font-size:11px">（普通¥${rp}）</span>`:""}</td></tr>`;
+      }).join("")+`</table>`;
+  }
+  return head+(body||`<div class="ph">${city} 相关航线在本次查询里都没有飞飞乐票（或不在查询范围）。</div>`);
+}
+function showCityDetail(city){
+  $("#arcdetail").innerHTML=renderCityDetail(city);
+  $("#arcdetail").scrollIntoView({behavior:"smooth",block:"start"});
 }
 function drawArcs(){
   const ga=$("#gArc"); ga.innerHTML="";
@@ -1576,12 +1674,15 @@ function provMenu(e,name,kind,has){
   if(!has){ hideMenu(); toast("「"+name+"」无通航机场，不能作出发/到达",2400); return; }
   const inf=S.f.some(r=>r.k===kind&&r.v===name);
   const int_=S.t.some(r=>r.k===kind&&r.v===name);
+  const lv = kind==="c" && liveForCity(name);
   const m=$("#menu");
   m.innerHTML=`<div data-a="f">✈ ${inf?"移除出发":"加入出发"}：${name}</div>
-    <div data-a="t">◉ ${int_?"移除到达":"加入到达"}：${name}</div>`;
+    <div data-a="t">◉ ${int_?"移除到达":"加入到达"}：${name}</div>`+
+    (lv?`<div data-live="1">🛰 查看实时余票明细（${lv.sum.length} 条有票航线）</div>`:"");
   m.style.display="block"; m.style.left=Math.min(e.clientX,innerWidth-180)+"px";
   m.style.top=Math.min(e.clientY,innerHeight-100)+"px";
   m.querySelectorAll("div").forEach(d=>d.addEventListener("click",()=>{
+    if(d.dataset.live){ showCityDetail(name); hideMenu(); return; }
     addRegion(d.dataset.a,kind,name);
     hideMenu();
   }));
@@ -1659,6 +1760,7 @@ function lucky(){
   S.f=[{k:"c",v:AIRP[a.fa][1]}]; S.t=[{k:"c",v:AIRP[a.ta][1]}];
   $("#from").value=""; $("#to").value="";
   apply({focus:true});
+  openSheetIfMobile();
   toast("🎲 "+S.f[0].v+" ⇄ "+S.t[0].v);
 }
 function bindCtrl(){
@@ -1745,6 +1847,31 @@ function bindCtrl(){
     else document.body.classList.toggle("collapsed");
   });
   $("#backdrop").addEventListener("click",()=>document.body.classList.remove("panel-open"));
+  /* 手机端抽屉：✕ 关闭 + 把手下拉关闭 */
+  $("#sheetclose").addEventListener("click",()=>document.body.classList.remove("panel-open"));
+  {
+    const sb=$("#sheetbar"), pn=$("#panel");
+    let sy=null;
+    sb.addEventListener("pointerdown",e=>{
+      sy=e.clientY;
+      sb.setPointerCapture(e.pointerId);
+      pn.style.transition="none";
+    });
+    sb.addEventListener("pointermove",e=>{
+      if(sy===null) return;
+      pn.style.transform=`translateY(${Math.max(0,e.clientY-sy)}px)`;
+    });
+    const sheetUp=e=>{
+      if(sy===null) return;
+      const d=e.clientY-sy;
+      sy=null;
+      pn.style.transition="";
+      pn.style.transform="";
+      if(d>70) document.body.classList.remove("panel-open");
+    };
+    sb.addEventListener("pointerup",sheetUp);
+    sb.addEventListener("pointercancel",()=>{sy=null;pn.style.transition="";pn.style.transform="";});
+  }
   addEventListener("keydown",e=>{
     if(e.key==="Escape"){ hideMenu(); hideTip(); document.body.classList.remove("panel-open"); }
   });
@@ -2070,6 +2197,7 @@ function countUp(el,n,ms=850){
   if(qp.get("direct")==="1"){ S.direct=true; $("#direct").checked=true; }
   const hasF=!!(q||S.date||S.prods.size||S.direct);
   apply({focus:hasF});
+  if(hasF) openSheetIfMobile();   // 手机端：带参数直达时弹出结果抽屉
   $("#boot").classList.add("off");
   setTimeout(()=>$("#boot").remove(),500);
   setTimeout(()=>$("#zoomtip").classList.add("off"),7000);
