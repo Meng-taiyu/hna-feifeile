@@ -71,3 +71,18 @@ python3 stats.py --snapshot     # 写 snapshots/快照并与上次对比（新�
 
 要接的话：手机/电脑浏览器开 `m.hnair.com` 查一次飞飞乐航线 → F12 → 该请求右键 Copy as cURL → 存成 `data/curl.txt`，
 我可以照 [shrekcg/hnair-fare-hawk](https://github.com/shrekcg/hnair-fare-hawk) 的 fetcher（30 秒频控防风控）加一个 `live.py` 批量查余票。
+
+## 交互地图（推荐入口）
+
+```bash
+python3 build_web.py      # 数据更新后重建
+# 打开 web/index.html —— 双击即可，全离线单文件（约 330KB）
+```
+
+- 深色主题中国地图，省份可点（弹出「设为出发/到达」），机场点可点
+- 左侧搜索框支持 省/市/别名/拼音全拼/拼音首字母（如 `banna`、`gd`、`潮汕`）
+- 产品开关（666/2666/66666/499，按品牌配色）、日期筛选、直飞筛选
+- 航线弧线按产品着色，悬停看班次数，点击按该航线筛选
+- 结果列表按出发城市分组，悬停行 → 地图高亮对应弧线
+- 底部统计条：命中段数/城市对数 + Top5 城市对柱状
+- 滚轮缩放、拖动平移；手机浏览器可用（面板可折叠）
