@@ -110,6 +110,19 @@ def r3(v):
     return round(v, 3)
 
 
+def lan_url():
+    """构建机局域网地址（构建脚本与服务器同机部署时，页面报错面板可给出直达链接）。"""
+    import socket
+    s = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+    try:
+        s.connect(("223.5.5.5", 80))
+        return f"http://{s.getsockname()[0]}:8000"
+    except Exception:
+        return ""
+    finally:
+        s.close()
+
+
 def main():
     d = json.loads((DATA / "flights_norm.json").read_text(encoding="utf-8"))
     aps = json.loads((DATA / "airports_full.json").read_text(encoding="utf-8"))
@@ -220,6 +233,7 @@ def main():
         ("__FONT_R__", FONT_R), ("__FONT_B__", FONT_B),
         ("__MINDATE__", d["min_date"]), ("__MAXDATE__", d["max_date"]),
         ("__GENERATED__", d["generated"]),
+        ("__LANURL__", lan_url()),
         ("__BUILD__", datetime.now().strftime("%m-%d %H:%M")),
         ("__N_SPAN__", str(len(spans))), ("__N_FLIGHT__", str(len(flights))),
     ]:
@@ -335,54 +349,60 @@ html[data-theme="light"] .linkbtn{background:rgba(42,120,214,.12);border-color:r
 html[data-theme="light"] .linkbtn:hover{background:rgba(42,120,214,.24);color:#0f2749}
 html[data-theme="light"] .plane{fill:#17181c}
 html[data-theme="light"] .halo{stroke:#2a78d6}
-/* ── 黑金航图主题（产品色在 #0a0908 上全对校验 PASS）── */
+/* ── 黑金航图主题（60-30-10：黑底 60% · 中性香槟 30% · 金属金点缀 ≤10%。
+   金只出现在：标题/logo 金属渐变、主 CTA、细金线、选中态、实时发光弧线；
+   其余一律中性暖灰——大面积染金=土。产品色在 #0b0a08 上全对校验 PASS ── */
 html[data-theme="gold"]{
   color-scheme: dark;
-  --bg:#0a0908;
-  --panel:rgba(22,18,10,.82);
-  --panel2:rgba(32,26,14,.88);
-  --line:rgba(212,175,55,.16);
-  --hair:#3a2f14;
-  --ink:#f5ead0; --ink2:#b8a878; --ink3:#7a6c4a;
-  --ac:#d4af37; --ac2:#e8c84a;
+  --bg:#0b0a08;
+  --panel:rgba(20,18,14,.8);
+  --panel2:rgba(28,25,19,.85);
+  --line:rgba(212,175,55,.14);
+  --hair:#26221a;
+  --ink:#ece5d8; --ink2:#a89e8c; --ink3:#6f685a;
+  --ac:#d4af37; --ac2:#f0d060;
   --bar:#d4af37;
-  --track:#2a2414;
+  --track:#1d1a14;
   --p666:#e85058; --p2666:#8f7bff; --p66666:#9c781c; --p499:#0d9488;
-  --pop:rgba(26,21,10,.96);
-  --gradtop:linear-gradient(180deg,rgba(10,9,8,.9),rgba(10,9,8,.35) 75%,transparent);
-  --gradgrp:linear-gradient(180deg,rgba(22,18,10,.97) 80%,transparent);
-  --provnone:#141006; --grat:#2e2609; --provstroke:#463a12;
-  --apc:#c9b06a; --apcedge:#0a0908; --apl:#b8a878; --aplring:rgba(10,9,8,.72);
-  --hl:#fff3d0; --scroll:#4a3d18; --spintrack:#3a2f14;
+  --pop:rgba(21,19,15,.96);
+  --gradtop:linear-gradient(180deg,rgba(11,10,8,.92),rgba(11,10,8,.35) 75%,transparent);
+  --gradgrp:linear-gradient(180deg,rgba(20,18,14,.97) 80%,transparent);
+  --provnone:#0d0b08; --grat:#1f1c14; --provstroke:#26221a;
+  --apc:#d5c9a8; --apcedge:#0b0a08; --apl:#a89e8c; --aplring:rgba(11,10,8,.72);
+  --hl:#f3dfa0; --scroll:#332e24; --spintrack:#26221a;
 }
 html[data-theme="gold"] #space{background:
-  radial-gradient(1100px 640px at 78% -10%, rgba(212,175,55,.13), transparent 62%),
-  radial-gradient(900px 600px at -12% 108%, rgba(165,106,0,.10), transparent 60%),
-  radial-gradient(700px 460px at 45% 45%, rgba(232,200,74,.05), transparent 65%),
+  radial-gradient(1200px 700px at 80% -12%, rgba(212,175,55,.06), transparent 60%),
   var(--bg)}
-html[data-theme="gold"] #logo{background:linear-gradient(135deg,#8f6c1e,#f0d98a);
-  box-shadow:0 4px 18px rgba(212,175,55,.32),inset 0 1px 0 rgba(255,255,255,.2)}
-html[data-theme="gold"] #title h1{background:linear-gradient(90deg,#f5e6b0,#e8c84a 55%,#c89b2e);
+html[data-theme="gold"] #logo{background:linear-gradient(135deg,#8c6d1f,#f6e27a);
+  box-shadow:0 4px 18px rgba(212,175,55,.25),inset 0 1px 0 rgba(255,255,255,.18)}
+html[data-theme="gold"] #title h1{background:linear-gradient(100deg,#f6e27a,#d4af37 55%,#9a7b24);
   -webkit-background-clip:text;background-clip:text}
-html[data-theme="gold"] #sugg .sg:hover,html[data-theme="gold"] #sugg .sg.on{background:rgba(212,175,55,.14)}
-html[data-theme="gold"] .sugg .tag.p{color:#f0d98a;background:rgba(212,175,55,.14);border-color:rgba(212,175,55,.4)}
-html[data-theme="gold"] .chip.on{background:rgba(212,175,55,.14)}
-html[data-theme="gold"] .it:hover{background:rgba(212,175,55,.08);border-color:rgba(212,175,55,.25)}
-html[data-theme="gold"] .it .no{color:#f0d98a}
-html[data-theme="gold"] .grp{color:#e8c84a}
-html[data-theme="gold"] .ftag{background:rgba(212,175,55,.12);border-color:rgba(212,175,55,.45);color:#f0d98a}
-html[data-theme="gold"] .ftag i{background:rgba(255,255,255,.1)}
-html[data-theme="gold"] .ftag:hover{background:rgba(232,80,88,.16);border-color:var(--p666);color:#ffd9db}
+/* KPI 数字：金属渐变（小面积高亮点睛） */
+html[data-theme="gold"] .ktile .kv{background:linear-gradient(180deg,#f6e27a,#cfa62e);
+  -webkit-background-clip:text;background-clip:text;color:transparent}
+html[data-theme="gold"] #sugg .sg:hover,html[data-theme="gold"] #sugg .sg.on{background:rgba(255,255,255,.05)}
+html[data-theme="gold"] .sugg .tag.p{color:#d4af37;background:rgba(212,175,55,.1);border-color:rgba(212,175,55,.35)}
+html[data-theme="gold"] .chip.on{background:rgba(255,255,255,.05)}
+html[data-theme="gold"] .it:hover{background:rgba(255,255,255,.045);border-color:rgba(212,175,55,.22)}
+html[data-theme="gold"] .it .no{color:#e9dfc8}
+html[data-theme="gold"] .grp{color:#d4af37}
+html[data-theme="gold"] .ftag{background:transparent;border-color:rgba(212,175,55,.35);color:#d4af37}
+html[data-theme="gold"] .ftag i{background:rgba(255,255,255,.08);color:var(--ink2)}
+html[data-theme="gold"] .ftag:hover{background:rgba(232,80,88,.14);border-color:var(--p666);color:#ffd9db}
 html[data-theme="gold"] .ftag:hover i{background:var(--p666);color:#fff}
-html[data-theme="gold"] .qd button.on{color:#0a0908;background:#d4af37;border-color:#d4af37}
-html[data-theme="gold"] .sw input:checked+i{background:rgba(212,175,55,.5);border-color:#d4af37}
-html[data-theme="gold"] .linkbtn{background:rgba(212,175,55,.14);border-color:rgba(212,175,55,.45);color:#f0d98a}
-html[data-theme="gold"] .linkbtn:hover{background:rgba(212,175,55,.28);color:#fff8e0}
-html[data-theme="gold"] .lb{background:rgba(212,175,55,.12);border-color:rgba(212,175,55,.4);color:#f0d98a}
+html[data-theme="gold"] .qd button.on{color:#d4af37;background:transparent;border-color:#d4af37}
+html[data-theme="gold"] .sw input:checked+i{background:rgba(212,175,55,.55);border-color:#d4af37}
+/* 主 CTA：全页唯一的大面积金属金 */
+html[data-theme="gold"] .linkbtn{background:linear-gradient(135deg,#f0d060,#c89b2e);
+  border-color:#a5841f;color:#141006;font-weight:700}
+html[data-theme="gold"] .linkbtn:hover{background:linear-gradient(135deg,#f6e27a,#d4af37);color:#0b0a08}
+html[data-theme="gold"] .lb{background:rgba(212,175,55,.08);border-color:rgba(212,175,55,.35);color:#e9d98f}
 html[data-theme="gold"] .prov.selF{stroke:#d4af37}
-html[data-theme="gold"] .prov.selT{stroke:#f0d98a}
-html[data-theme="gold"] .plane{fill:#fff8e0}
-html[data-theme="gold"] .halo{stroke:#f0d98a}
+html[data-theme="gold"] .prov.selT{stroke:#e9dfc8}
+html[data-theme="gold"] .plane{fill:#f3dfa0}
+html[data-theme="gold"] .halo{stroke:#d4af37}
+html[data-theme="gold"] #credit{color:#57503f}
 /* ── B「石墨蓝灰」GitHub 风（#161b22 面板，产品色过全对校验） ── */
 html[data-theme="graphite"]{
   color-scheme: dark;
@@ -1084,7 +1104,7 @@ const THEMES = {
            prod:["#e02f3d","#1f4fd8","#eda100","#00a86b"]},
   crt:    {name:"▮ 琥珀终端", ramp:["#241f18","#2b251c","#332c20","#3b3325"], none:"#0f0c08",
            prod:["#e85058","#a371f7","#a56a00","#0d9488"]},
-  gold:   {name:"♛ 黑金航图", ramp:["#33290a","#4d3d10","#6e5818","#93761f"], none:"#141006",
+  gold:   {name:"♛ 黑金航图", ramp:["#16140f","#1e1a13","#272217","#302a1c"], none:"#0d0b08",
            prod:["#e85058","#8f7bff","#9c781c","#0d9488"]},
   light:  {name:"☀ 纸上航图", ramp:["#cde2fb","#86b6ef","#5598e7","#2a78d6"], none:"#e7e4da",
            prod:["#2a78d6","#e34948","#eda100","#1baf7a"]}
@@ -2242,13 +2262,13 @@ $("#live").addEventListener("click",async()=>{
   if(LIVE_API===null){
     const b=await apiProbe();
     if(!b){
-      $("#liveout").innerHTML=`<div class="err">❌ 没找到实时服务后端——静态页面本身连不了海航接口，需要 server.py 代理。<br>
-        ① 在放有本仓库 + data/curl.txt 的机器上运行 <b>python3 server.py</b>（默认 127.0.0.1:8000）<br>
-        ② 浏览器在另一台设备时：建隧道 <b>ssh -L 8000:127.0.0.1:8000 用户@服务器</b>，或在服务器上开
-        <b>cloudflared tunnel --url http://127.0.0.1:8000</b> 拿一个 HTTPS 地址<br>
-        ③ 就绪后再点「查实时余票」（自动探测 同源 / 127.0.0.1:8000 / localhost:8000），或直接填地址：
+      const lan="__LANURL__";
+      $("#liveout").innerHTML=`<div class="err">❌ 这个在线网页连不了实时票——完整版就在你自己的服务器上。<br>
+        ${lan?`<a href="${lan}" style="color:#9cc4ff;text-decoration:underline;word-break:break-all">👉 点这里打开服务器完整版（实时查票开箱即用）</a><br>`:""}
+        <span style="color:var(--ink3)">同一 Wi-Fi 直接点上面链接；不在同一网络就在任意能 SSH 的电脑上执行
+        <b>ssh -L 8000:127.0.0.1:8000 用户@服务器</b>，然后刷新本页会自动连上 127.0.0.1:8000</span>
         <div style="display:flex;gap:6px;margin-top:8px;align-items:center">
-          <input id="apiurl" placeholder="https://xxxx.trycloudflare.com 或 http://192.168.1.10:8000"
+          <input id="apiurl" placeholder="或手动填后端地址"
             style="flex:1;min-width:0;background:var(--panel2);border:1px solid var(--line);border-radius:9px;
             color:var(--ink);padding:7px 10px;font-size:16px;outline:none">
           <button id="apisave" class="linkbtn" style="margin-top:0;padding:6px 14px;white-space:nowrap">连接</button>
