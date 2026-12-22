@@ -282,13 +282,34 @@ class Handler(BaseHTTPRequestHandler):
     def log_message(self, fmt, *args):  # 安静模式
         pass
 
+    # CORS：放行自家的 GitHub Pages 站点与本机来源（file:// 的 Origin 是 "null"），
+    # 服务只绑 127.0.0.1，且票据不出服务端——浏览器端只拿到查询结果。
+    ALLOWED_ORIGIN_PREFIXES = ("http://localhost", "http://127.0.0.1")
+    ALLOWED_ORIGINS = ("https://meng-taiyu.github.io", "null")
+
+    def _cors(self):
+        o = self.headers.get("Origin") or ""
+        if o in self.ALLOWED_ORIGINS or o.startswith(self.ALLOWED_ORIGIN_PREFIXES):
+            self.send_header("Access-Control-Allow-Origin", o)
+            self.send_header("Vary", "Origin")
+            self.send_header("Access-Control-Allow-Methods", "GET, POST, OPTIONS")
+            self.send_header("Access-Control-Allow-Headers", "Content-Type")
+
     def _send(self, code, body, ctype="application/json; charset=utf-8"):
         self.send_response(code)
         self.send_header("Content-Type", ctype)
         self.send_header("Content-Length", str(len(body)))
         self.send_header("Cache-Control", "no-store")  # 页面更新即时生效，防旧缓存
+        if urlsplit(self.path).path.startswith("/api/"):
+            self._cors()
         self.end_headers()
         self.wfile.write(body)
+
+    def do_OPTIONS(self):
+        self.send_response(204)
+        self._cors()
+        self.send_header("Content-Length", "0")
+        self.end_headers()
 
     def _json(self, obj, code=200):
         self._send(code, json.dumps(obj, ensure_ascii=False).encode("utf-8"))

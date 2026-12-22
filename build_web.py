@@ -536,6 +536,7 @@ html[data-theme="crt"] .logo{background:linear-gradient(135deg,#b37400,#ffb000)}
 .lb{display:inline-flex;align-items:center;gap:4px;font-size:10.8px;padding:1.5px 8px;border-radius:999px;
   background:rgba(78,142,233,.14);border:1px solid rgba(78,142,233,.4);color:#c9dcff}
 .lb b{font-weight:700}
+.lb.reg{background:var(--panel2);border-color:var(--hair);color:var(--ink3)}
 html[data-theme="light"] .lb{background:rgba(42,120,214,.1);border-color:rgba(42,120,214,.4);color:#1c5cab}
 #liveout{padding-top:8px}
 #liveout .ph{color:var(--ink3);font-size:12px;padding:8px 4px;line-height:1.8}
@@ -547,12 +548,19 @@ html[data-theme="light"] .lb{background:rgba(42,120,214,.1);border-color:rgba(42
 #liveout .sum{margin:10px 0 6px;padding:9px 13px;border:1px solid var(--line);border-radius:var(--r-md);
   background:var(--panel2);font-size:12.5px;color:var(--ink2);line-height:1.9}
 #liveout .sum b{color:var(--ink);font-size:14.5px;font-weight:700}
-#liveout table{width:100%;border-collapse:collapse;font-size:11.8px;margin:2px 0 12px}
-#liveout th{color:var(--ink3);font-weight:400;text-align:left;padding:4px 6px;border-bottom:1px solid var(--hair)}
-#liveout td{padding:4.5px 6px;border-bottom:1px solid var(--hair);color:var(--ink2);
+#liveout table,#arcdetail table{width:100%;border-collapse:collapse;font-size:11.8px;margin:2px 0 12px}
+#liveout th,#arcdetail th{color:var(--ink3);font-weight:400;text-align:left;padding:4px 6px;border-bottom:1px solid var(--hair)}
+#liveout td,#arcdetail td{padding:4.5px 6px;border-bottom:1px solid var(--hair);color:var(--ink2);
   font-variant-numeric:tabular-nums}
-#liveout td.no{color:var(--ink);font-weight:700}
-#liveout td.seats{color:var(--ink);font-weight:700;font-size:12.5px}
+#liveout td.no,#arcdetail td.no{color:var(--ink);font-weight:700}
+#liveout td.seats,#arcdetail td.seats{color:var(--ink);font-weight:700;font-size:12.5px}
+#arcdetail{padding:2px 0 8px;border-bottom:1px solid var(--hair);margin-bottom:6px}
+#arcdetail:empty{display:none}
+#arcdetail .hd{display:flex;align-items:baseline;gap:8px;padding:8px 2px 4px;font-size:13px;color:#9cc4ff;
+  font-weight:700;letter-spacing:1px}
+#arcdetail .hd .x{margin-left:auto;font-size:11px;color:var(--ink3);cursor:pointer;font-weight:400}
+#arcdetail .hd .x:hover{color:var(--p666)}
+html[data-theme="light"] #arcdetail .hd{color:#1c5cab}
 *{box-sizing:border-box;margin:0;padding:0}
 html,body{height:100%}
 body{
@@ -732,6 +740,7 @@ svg#map.drag{cursor:grabbing}
 .prov.selT{stroke:#8f7bff;stroke-width:1.4}
 .arc{fill:none;opacity:.30;pointer-events:stroke;cursor:pointer;transition:opacity .15s}
 .arc:hover{opacity:.95}
+.arc.live{opacity:.9}
 .arc.sel{opacity:.95;stroke-dasharray:7 8;animation:dashflow 1.1s linear infinite}
 @keyframes dashflow{to{stroke-dashoffset:-15}}
 #hl{fill:none;stroke:var(--hl);stroke-width:2.4;opacity:.9}
@@ -865,12 +874,14 @@ svg#map.drag{cursor:grabbing}
   </div>
   <div id="fbar"></div>
   <div id="res">
+    <div id="arcdetail"></div>
     <div id="reslist">
       <div id="empty"><span class="big">🛫</span>
         在上方选出发 / 到达（可多个），或直接<br>
         <b style="color:var(--ink2)">点地图上的省份 / 机场 / 航线</b><br><br>
         <span style="font-size:11.5px">底表口径：可售 span（经停自动拆段）<br>
-        666 / 2666 已扣除春运黑出日期 · 「查实时余票」需本机 server.py</span></div>
+        666 / 2666 已扣除春运黑出日期 · 「查实时余票」需本机 server.py<br>
+        <span style="color:var(--ink3)">底表为社区快照，个别航班可能已被航司调整——以实时查询为准</span></span></div>
     </div>
     <div id="liveout"></div>
   </div>
@@ -939,7 +950,7 @@ const hexA = (h,a) => `rgba(${hexRGB(h).join(",")},${a})`;
 let D, GEO, AIRP;
 let S = {f:[],t:[],prods:new Set(),d1:null,d2:null,direct:false,showAll:false};
 let VB, VB0, PROVCITY = {}, ARC_AGG = new Map(), SEL_ARC = null, introDone = false;
-let twRaf = 0, LAST_LIVE = null, LIVE = {timer:null,running:false};
+let twRaf = 0, LAST_LIVE = null, LIVE = {timer:null,running:false,dateWarnAt:0};
 
 /* ── 主题 ── */
 const THEMES = {
@@ -1214,6 +1225,24 @@ function drawMap(){
   drawArcs();
   markSel();
 }
+/* 实时结果 → 按机场对聚合，供弧线高亮与悬停展示（只算飞飞乐档位，普通票不发光） */
+function liveForArc(fa,ta){
+  if(!LAST_LIVE||!LAST_LIVE.results) return null;
+  const fc=AIRP[fa][1], tc=AIRP[ta][1];
+  const dates={}; let seats=0, n=0;
+  for(const r of LAST_LIVE.results){
+    if(r.fc!==fc||r.tc!==tc||!(r.flights||[]).length) continue;
+    let s=0, minp=Infinity, reg=false;
+    for(const f of r.flights){
+      const fp=fflPrice(f);
+      if(fp!=null){ s+=f.seats||0; if(fp<minp) minp=fp; }
+      else if(regPrice(f)!=null) reg=true;
+    }
+    if(s>0){ dates[r.date]={s, p:minp}; seats+=s; n+=r.flights.length; }
+    else if(reg){ dates[r.date]={s:0, p:null, reg:true}; }
+  }
+  return n?{dates,seats,n}:null;
+}
 function drawArcs(){
   const ga=$("#gArc"); ga.innerHTML="";
   $("#gPlane").innerHTML="";
@@ -1232,23 +1261,31 @@ function drawArcs(){
     const p1=px(AIRP[a.fa][4],AIRP[a.fa][3]), p2=px(AIRP[a.ta][4],AIRP[a.ta][3]);
     const dom=+Object.keys(a.pc).sort((x,y)=>a.pc[y]-a.pc[x])[0];
     const col=prodCol(dom);
+    const live=liveForArc(a.fa,a.ta);
     const p=document.createElementNS(NS,"path");
     p.setAttribute("d",arcPath(p1[0],p1[1],p2[0],p2[1]));
     p.setAttribute("stroke",col);
-    p.setAttribute("stroke-width",Math.min(3.4,1.15+Math.log2(a.n)*.42).toFixed(2));
+    p.setAttribute("stroke-width",Math.min(4.2,1.15+Math.log2(a.n)*.42+(live?1.2:0)).toFixed(2));
     p.setAttribute("stroke-linecap","round");
-    p.setAttribute("class","arc");
+    p.setAttribute("class","arc"+(live?" live":""));
     p.setAttribute("id","ar"+i);
+    if(live) p.style.filter=`drop-shadow(0 0 6px ${hexA(col,.8)})`;  // 查到有票：发光高亮
     p.addEventListener("click",e=>{e.stopPropagation();
       S.f=[{k:"c",v:AIRP[a.fa][1]}]; S.t=[{k:"c",v:AIRP[a.ta][1]}];
       $("#from").value=""; $("#to").value="";
-      apply({focus:true});});
+      apply({focus:true});
+      showArcDetail(a.fa,a.ta);});
     p.addEventListener("mousemove",e=>{
       p.style.opacity=.95;
+      const lt = live? `<div class="s m" style="color:var(--ink)">🛰 实时：`+
+        Object.entries(live.dates).map(([d,v])=>
+          v.reg? `<span style="color:var(--ink3)">${d.slice(5)} 仅普通</span>`
+               : `${d.slice(5)} 余${v.s}${v.p!=null?" ¥"+v.p:""}`).join(" ｜ ")+`</div>` : "";
       showTip(e,`<div class="t">${AIRP[a.fa][0].split("/")[0]} → ${AIRP[a.ta][0].split("/")[0]}</div>
        <div class="s">${a.n} 个可售段</div>
        <div class="s m">${Object.keys(a.pc).map(pi=>
          `<span class="pd"><span class="dot" style="background:${prodCol(pi)}"></span>${D.products[pi][1]} × ${a.pc[pi]}</span>`).join(" ")}</div>
+       ${lt}
        <div class="s m">点击 → 只看此航线</div>`);});
     p.addEventListener("mouseleave",()=>{p.style.opacity="";hideTip();});
     ga.appendChild(p);
@@ -1467,6 +1504,7 @@ function resetAll(){
   document.querySelectorAll("#prods .chip").forEach(c=>c.classList.remove("on"));
   document.querySelectorAll("#qdates button").forEach(b=>b.classList.remove("on"));
   $("#hl").setAttribute("d",""); $("#gPlane").innerHTML="";
+  $("#arcdetail").innerHTML="";
   tweenVB({...VB0},520);
   apply();
   toast("已清空全部筛选");
@@ -1742,32 +1780,106 @@ function injectBadges(){
   document.querySelectorAll("#reslist .lbbadge").forEach(e=>e.remove());
   if(!LAST_LIVE) return;
   const byNo={};
-  for(const r of (LAST_LIVE.results||[])) for(const f of (r.flights||[]))
-    (byNo[f.flight]=byNo[f.flight]||[]).push({d:r.date,s:f.seats,p:f.price});
+  const emptyQ=new Set();  // 实时查过且官方无票的 (城市对,日期) → 底表行打"官方查无"
+  for(const r of (LAST_LIVE.results||[])){
+    if(!(r.flights||[]).length){ emptyQ.add(r.fc+"|"+r.tc+"|"+r.date); continue; }
+    for(const f of r.flights){
+      const fp=fflPrice(f), rp=regPrice(f);
+      (byNo[f.flight]=byNo[f.flight]||[]).push({
+        d:r.date, reg:fp==null,
+        s: fp!=null? (f.products?Object.entries(f.products).filter(([t])=>isFFL(t)).reduce((x,[,v])=>x+v.seats,0):0) : (regPrice(f)?f.seats:0),
+        p: fp!=null?fp:rp
+      });
+    }
+  }
   document.querySelectorAll("#reslist .it").forEach(it=>{
-    const arr=byNo[it.dataset.no];
-    if(!arr) return;
     const host=it.querySelector(".tags");
-    if(host) host.insertAdjacentHTML("beforeend", arr.slice(0,3).map(x=>
-      `<span class="lb lbbadge"><b>${x.d.slice(5).replace("-","/")}</b> 余${x.s} ¥${x.p??"—"}</span>`).join(""));
+    if(!host) return;
+    const arr=byNo[it.dataset.no];
+    if(arr) host.insertAdjacentHTML("beforeend", arr.slice(0,3).map(x=>
+      x.reg
+        ? `<span class="lb lbbadge reg"><b>${x.d.slice(5).replace("-","/")}</b> 仅普通 ¥${x.p??"—"}</span>`
+        : `<span class="lb lbbadge"><b>${x.d.slice(5).replace("-","/")}</b> 余${x.s} ¥${x.p??"—"}</span>`
+    ).join(""));
+    const [fa,ta]=it.dataset.arc.split("|").map(Number);
+    if(AIRP[fa]&&AIRP[ta]){
+      const fc=AIRP[fa][1], tc=AIRP[ta][1];
+      const empties=[...emptyQ].filter(k=>k.startsWith(fc+"|"+tc+"|")).map(k=>k.split("|")[2]).sort();
+      if(empties.length) host.insertAdjacentHTML("beforeend",
+        empties.slice(0,3).map(d=>`<span class="lb lbbadge reg"><b>${d.slice(5).replace("-","/")}</b> 官方查无</span>`).join("")
+        +(empties.length>3?`<span class="lb lbbadge reg">还有${empties.length-3}天查无</span>`:""));
+    }
+  });
+}
+/* 飞飞乐档位(666/2666/66666/499) 与 普通票(几千元) 区分 */
+const isFFL = t => t!=="普通";
+function fflPrice(f){ let p=null;
+  for(const [t,v] of Object.entries(f.products||{}))
+    if(isFFL(t)&&v.price!=null&&(p==null||v.price<p)) p=v.price;
+  return p; }
+function regPrice(f){ const v=(f.products||{})["普通"]; return v&&v.price!=null?v.price:null; }
+function sortedProducts(f){
+  const order=["666","2666","66666","499","普通"];
+  const ents=Object.entries(f.products||{});
+  return ents.sort((a,b)=>{
+    const ia=order.indexOf(a[0]), ib=order.indexOf(b[0]);
+    return (ia<0?9:ia)-(ib<0?9:ib);
   });
 }
 function liveTables(st){
   let html="";
   for(const r of (st.results||[])){
-    if(!(r.flights||[]).length) continue;
+    const fls=[...(r.flights||[])].sort((a,b)=>(fflPrice(b)!=null)-(fflPrice(a)!=null)||b.seats-a.seats);
+    if(!fls.length) continue;
     html+=`<div class="grp">▸ ${r.fc} → ${r.tc} · ${r.date}</div>
       <table><tr><th>航班</th><th>时刻</th><th>类型</th><th>余票</th><th>档位</th><th>价格</th></tr>`+
-      r.flights.map(f=>`<tr><td class="no">${f.flight}</td><td>${f.dep}-${f.arr}</td>
+      fls.map(f=>{
+        const fp=fflPrice(f), rp=regPrice(f);
+        return `<tr${fp==null?' style="opacity:.62"':""}><td class="no">${f.flight}</td><td>${f.dep}-${f.arr}</td>
         <td>${f.stop||""}</td><td class="seats">${f.seats}</td>
-        <td>${Object.entries(f.products||{}).map(([t,v])=>{
-          const pc=(D.products.find(p=>p[1]===t)||[])[2]||"#8b98c4";
-          return `<span style="white-space:nowrap"><i class="dot" style="display:inline-block;width:7px;height:7px;border-radius:50%;background:${pc};margin-right:5px;vertical-align:1px"></i><b style="color:var(--ink)">${t}</b> 余${v.seats}${v.price!=null?" ¥"+v.price:""}</span>`;
+        <td>${sortedProducts(f).map(([t,v])=>{
+          if(isFFL(t)){
+            const pc=(D.products.find(p=>p[1]===t)||[])[2]||"#8b98c4";
+            return `<span style="white-space:nowrap"><i class="dot" style="display:inline-block;width:7px;height:7px;border-radius:50%;background:${pc};margin-right:5px;vertical-align:1px"></i><b style="color:var(--ink)">${t}</b> 余${v.seats}${v.price!=null?" ¥"+v.price:""}</span>`;
+          }
+          return `<span style="white-space:nowrap;color:var(--ink3)">普通 余${v.seats}${v.price!=null?" ¥"+v.price:""}</span>`;
         }).join("<br>")}</td>
-        <td>${f.price!=null?"¥"+f.price:"—"}${f.tax!=null?`<span style="color:var(--ink3)"> +${f.tax}</span>`:""}</td></tr>`).join("")+
+        <td>${fp!=null?`<b style="color:var(--ac)">¥${fp}</b>`:"—"}${rp!=null?`<span style="color:var(--ink3);font-size:11px">（普通¥${rp}）</span>`:""}${f.tax!=null?`<span style="color:var(--ink3);font-size:11px"> +${f.tax}</span>`:""}</td></tr>`;
+      }).join("")+
       `</table>`;
   }
   return html;
+}
+/* 点击航线 → 面板下方展开该城市对的 日期×航班 实时明细 */
+function renderPairDetail(fc,tc){
+  const head=`<div class="hd">🛰 ${fc} → ${tc} 实时明细<span class="x" onclick="this.closest('#arcdetail').innerHTML=''">收起 ✕</span></div>`;
+  if(!LAST_LIVE||!LAST_LIVE.results)
+    return head+`<div class="ph">还没有实时数据——点「🛰 查实时余票」后，这里显示该航线 日期×航班 的时间/余票/价格明细。</div>`;
+  let body="";
+  for(const r of LAST_LIVE.results){
+    if(r.fc!==fc||r.tc!==tc||!(r.flights||[]).length) continue;
+    const fls=[...r.flights].sort((a,b)=>(fflPrice(b)!=null)-(fflPrice(a)!=null)||b.seats-a.seats);
+    body+=`<div class="grp" style="position:static;padding:4px 2px;margin:6px -4px 0">📅 ${r.date}</div>
+      <table><tr><th>航班</th><th>时刻</th><th>类型</th><th>余票</th><th>档位</th><th>价格</th></tr>`+
+      fls.map(f=>{
+        const fp=fflPrice(f), rp=regPrice(f);
+        return `<tr${fp==null?' style="opacity:.62"':""}><td class="no">${f.flight}</td><td>${f.dep}-${f.arr}</td>
+        <td>${f.stop||""}</td><td class="seats">${f.seats}</td>
+        <td>${sortedProducts(f).map(([t,v])=>{
+          if(isFFL(t)){
+            const pc=(D.products.find(p=>p[1]===t)||[])[2]||"#8b98c4";
+            return `<span style="white-space:nowrap"><i class="dot" style="display:inline-block;width:7px;height:7px;border-radius:50%;background:${pc};margin-right:5px;vertical-align:1px"></i><b style="color:var(--ink)">${t}</b> 余${v.seats}${v.price!=null?" ¥"+v.price:""}</span>`;
+          }
+          return `<span style="white-space:nowrap;color:var(--ink3)">普通 余${v.seats}${v.price!=null?" ¥"+v.price:""}</span>`;
+        }).join("<br>")}</td>
+        <td>${fp!=null?`<b style="color:var(--ac)">¥${fp}</b>`:"—"}${rp!=null?`<span style="color:var(--ink3);font-size:11px">（普通¥${rp}）</span>`:""}</td></tr>`;
+      }).join("")+`</table>`;
+  }
+  return head+(body||`<div class="ph">该航线不在刚才的查询范围里，或所查日期均无票——调整范围后重新点「🛰 查实时余票」。</div>`);
+}
+function showArcDetail(fa,ta){
+  $("#arcdetail").innerHTML=renderPairDetail(AIRP[fa][1],AIRP[ta][1]);
+  $("#arcdetail").scrollIntoView({behavior:"smooth",block:"start"});
 }
 function liveProgress(st){
   const done=st.lines.filter(l=>l.status==="done"||l.status==="empty").length;
@@ -1802,12 +1914,31 @@ function liveResult(st){
   html+=liveTables(st);
   if(html.trim()){ $("#liveout").innerHTML=html; }
   else if(st.lines.length){ $("#liveout").innerHTML='<div class="ph">实时查询完成：没有查到有票航班。</div>'; }
+  apply();   // 地图弧线高亮有票航线 + 列表徽章
   $("#liveout").scrollIntoView({behavior:"smooth",block:"start"});
+  const hit=[...new Set((st.results||[]).filter(r=>(r.flights||[]).some(f=>fflPrice(f)!=null)).map(r=>r.fc+"→"+r.tc))];
+  if(hit.length) setTimeout(()=>toast("🗺 地图上发光的航线 = 查到有票："+hit.slice(0,4).join("、")+(hit.length>4?" 等":""),4200),400);
 }
+/* API 基址自动探测：同源（server.py 自托管）→ 本机 8000（GitHub Pages / 文件打开 + 本机后端） */
+const LIVE_BASES=["","http://127.0.0.1:8000","http://localhost:8000"];
+let LIVE_API=null;               // "" = 同源；探测成功后粘住
+async function apiProbe(){
+  for(const b of LIVE_BASES){
+    try{
+      const r=await fetch(b+"/api/live/status",{signal:AbortSignal.timeout(1500)});
+      if(r.ok){
+        const j=await r.json().catch(()=>null);
+        if(j && typeof j.running==="boolean"){ LIVE_API=b; return b; }
+      }
+    }catch{}
+  }
+  return null;
+}
+const ap=p=>(LIVE_API||"")+p;    // p 形如 /api/live/status
 async function pollLive(){
   LIVE.timer=setInterval(async()=>{
     let st;
-    try{ st=await(await fetch("/api/live/status")).json(); }catch{ return; }
+    try{ st=await(await fetch(ap("/api/live/status"))).json(); }catch{ return; }
     if(st.running){ liveProgress(st); return; }
     clearInterval(LIVE.timer); LIVE.timer=null;
     liveResult(st);
@@ -1821,18 +1952,38 @@ $("#live").addEventListener("click",async()=>{
     $("#liveout").scrollIntoView({behavior:"smooth",block:"nearest"});
     return;
   }
+  // 关键步骤：没选日期必须先提醒，8 秒内二次点击确认才放行
   if(!S.d1 && !S.d2){
-    toast("⚠ 没选日期：默认只查明天。要查其他日期先填 📅 起止",3400);
+    const now=Date.now();
+    if(!(LIVE.dateWarnAt && now-LIVE.dateWarnAt<8000)){
+      LIVE.dateWarnAt=now;
+      toast("⚠ 还没选日期——先填 📅 起止范围！确定只查明天的话，8 秒内再点一次",4600);
+      return;
+    }
   }
+  LIVE.dateWarnAt=0;
   const body={from:S.f,to:S.t,d1:S.d1||"",d2:S.d2||"",
     products:[...S.prods].map(i=>D.products[i][0]),direct:S.direct,snapshot:$("#livesnap").checked};
   const est=estimateLive();
+  if(LIVE_API===null){
+    const b=await apiProbe();
+    if(!b){
+      $("#liveout").innerHTML=`<div class="err">❌ 没找到实时服务后端——静态页面本身连不了海航接口，需要本机 server.py 代理。<br>
+        ① 在放有本仓库 + data/curl.txt 的机器上运行 <b>python3 server.py</b>（默认 127.0.0.1:8000）<br>
+        ② 若浏览器在另一台电脑上：先建隧道 <b>ssh -L 8000:127.0.0.1:8000 用户@服务器</b>，再刷新本页<br>
+        ③ 后端就绪后再点「查实时余票」——页面会自动探测 同源 / 127.0.0.1:8000 / localhost:8000</div>`;
+      $("#liveout").scrollIntoView({behavior:"smooth",block:"nearest"});
+      return;
+    }
+    toast("🔗 已连接实时服务 "+(b||"（同源）"),2400);
+  }
   let j;
   try{
-    j=await(await fetch("/api/live/start",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify(body)})).json();
+    j=await(await fetch(ap("/api/live/start"),{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify(body)})).json();
   }catch{
-    toast("❌ 连不上本机服务——请经 SSH 隧道访问 8000 端口",3200);
-    $("#liveout").innerHTML='<div class="err">❌ 连不上本机服务：直接双击打开页面没有后端。请在服务器运行 python3 server.py 后经 SSH 隧道访问。</div>';
+    LIVE_API=null;   // 后端可能刚关掉，下次点击重新探测
+    toast("❌ 连不上本机服务——请确认 server.py 还在运行",3200);
+    $("#liveout").innerHTML='<div class="err">❌ 连不上本机服务（探测过的地址：同源 / 127.0.0.1:8000 / localhost:8000）。<br>确认 server.py 在运行；浏览器在另一台电脑的话先建隧道 ssh -L 8000:127.0.0.1:8000 用户@服务器。</div>';
     $("#liveout").scrollIntoView({behavior:"smooth",block:"nearest"});
     return;
   }
@@ -1859,7 +2010,7 @@ $("#live").addEventListener("click",async()=>{
   $("#liveout").scrollIntoView({behavior:"smooth",block:"start"});
   pollLive();
 });
-$("#livecancel").addEventListener("click",()=>fetch("/api/live/cancel",{method:"POST"}));
+$("#livecancel").addEventListener("click",()=>fetch(ap("/api/live/cancel"),{method:"POST"}));
 
 /* ── KPI 数字滚动 ── */
 function countUp(el,n,ms=850){
