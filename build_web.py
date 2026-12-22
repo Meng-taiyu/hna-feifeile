@@ -702,7 +702,16 @@ body.collapsed #panel{transform:translateX(-118%);opacity:0;pointer-events:none}
 body.panel-open #backdrop{display:block}
 
 /* 面板：搜索区 */
-#ctrl{padding:14px 14px 12px;display:flex;flex-direction:column;gap:10px;border-bottom:1px solid var(--hair)}
+#ctrlbar{display:flex;align-items:center;gap:10px;padding:7px 12px;border-bottom:1px solid var(--hair)}
+#ctrltog{background:none;border:none;color:var(--ink2);font-size:12.5px;cursor:pointer;
+  display:flex;align-items:center;gap:6px;padding:2px 0}
+#ctrltog:hover{color:var(--ink)}
+#ctrltog i{font-style:normal;display:inline-block;transition:transform .25s}
+body.ctrl-off #ctrltog i{transform:rotate(-90deg)}
+#ctrlsum{font-size:11px;color:var(--ink3)}
+body.ctrl-off #ctrl{display:none}
+#ctrl{padding:14px 14px 12px;display:flex;flex-direction:column;gap:10px;border-bottom:1px solid var(--hair);
+  max-height:52vh;overflow-y:auto;scrollbar-width:thin}
 .row{display:flex;gap:8px;align-items:stretch}
 .fld{position:relative;flex:1;min-width:0}
 .fld label{position:absolute;left:11px;top:-8px;font-size:10px;color:var(--ink3);background:var(--pop);
@@ -737,7 +746,7 @@ body.panel-open #backdrop{display:block}
 /* 行控件 */
 .orow{display:flex;align-items:center;gap:8px;flex-wrap:wrap;font-size:12.5px;color:var(--ink2)}
 .tog{display:inline-flex;align-items:center;gap:7px;cursor:pointer;user-select:none}
-.tog input[type=date]{color-scheme:dark;color-scheme:dark;background:var(--panel2);border:1px solid var(--line);border-radius:8px;color:var(--ink);
+.tog input[type=date]{color-scheme:dark;color-scheme:dark;background:var(--panel2);border:1px solid var(--line);border-radius:8px;color:var(--ink);min-width:0;
   padding:4px 8px;font-size:12px;outline:none}
 .tog input[type=date]:focus{border-color:var(--ac)}
 .sw{position:relative;width:34px;height:19px;flex:none}
@@ -814,7 +823,8 @@ body.panel-open #backdrop{display:block}
 .brow .bv{width:30px;flex:none;text-align:right;font-size:11.5px;color:var(--ink2);font-variant-numeric:tabular-nums}
 
 /* ── 地图 ── */
-#mapwrap{position:fixed;inset:0;z-index:1;user-select:none;-webkit-user-select:none}
+#mapwrap{position:fixed;inset:0 0 0 406px;z-index:1;user-select:none;-webkit-user-select:none}
+html.mob #mapwrap{inset:0}
 svg#map{width:100%;height:100%;display:block;cursor:grab;touch-action:none}
 svg#map text{user-select:none;-webkit-user-select:none}
 svg#map.drag{cursor:grabbing}
@@ -914,6 +924,15 @@ html.mob #panel{left:0;right:0;top:auto;bottom:0;width:auto;max-height:70vh;min-
   padding-bottom:env(safe-area-inset-bottom);transition:transform .3s cubic-bezier(.4,0,.2,1)}
 body.panel-open #panel{transform:translateY(0)}
 body.collapsed #panel{transform:translateY(115%)}
+/* 抽屉内部分区滚动：控制区收缩给结果区让位，避免"框看不到" */
+html.mob #ctrl{max-height:52%;overflow-y:auto;min-height:0;scrollbar-width:thin;
+  -webkit-overflow-scrolling:touch}
+html.mob #res{min-height:120px}
+html.mob .tog input[type=date]{min-width:0;width:auto;max-width:38vw;
+  -webkit-appearance:none;appearance:none}
+html.mob .orow{flex-wrap:wrap}
+html.mob #liveout table,html.mob #arcdetail table{display:block;overflow-x:auto;white-space:nowrap}
+html.mob .it{font-size:12.5px}
 html.mob #sheetbar{display:flex;align-items:center;gap:6px;padding:8px 12px 2px;touch-action:none}
 html.mob #sheetbar i{flex:1;height:4px;border-radius:2px;background:var(--line);max-width:76px;margin:0 auto}
 html.mob #sheetbar button{width:30px;height:30px;border:none;background:transparent;color:var(--ink3);
@@ -980,6 +999,7 @@ html.mob #legend,html.mob #zoomtip,html.mob #credit{display:none}
 
 <div id="panel">
   <div id="sheetbar"><i></i><button id="resbig" aria-label="结果区放大 / 还原"><i>⌃</i></button><button id="sheetclose" aria-label="收起面板">✕</button></div>
+  <div id="ctrlbar"><button id="ctrltog"><i>▾</i> 筛选与查询</button><span id="ctrlsum"></span></div>
   <div id="ctrl">
     <div class="row">
       <div class="fld"><label>出发 · 省 / 市 / 别名 / 拼音</label>
@@ -1250,12 +1270,16 @@ function fitProj(){
   centerHome();
 }
 function centerHome(){
-  /* 手机端抽屉盖在底部、不占地图宽度；桌面端才给左面板让位 */
-  const svg=$("#map"), pw = (isMob()||document.body.classList.contains("collapsed"))?0:392+28;
-  const avail = Math.max(200, svg.clientWidth - pw);
-  const k = avail/svg.clientWidth;
-  VB.x -= VB.w*k*0.5; VB.w += VB.w*k;
-  VB0 = {...VB};
+  /* 完整适配：viewBox 覆盖全国并按地图元素区域（桌面=面板右侧，手机=全屏）的
+     宽高比加黑边 letterbox——全国必完整可见、居中、尽量大 */
+  const svg=$("#map");
+  const availW=Math.max(200, svg.clientWidth);
+  const availH=Math.max(200, svg.clientHeight-(isMob()?150:100));
+  const mA=VB0.w/VB0.h, tA=availW/availH;
+  let w,h;
+  if(mA>tA){ w=VB0.w; h=w/tA; } else { h=VB0.h; w=h*tA; }
+  VB={w:w, h:h, x:0, y:VB0.y-(h-VB0.h)/2};
+  VB0={...VB};
 }
 const px = (lon,lat)=>[mercX(lon)*SC+OX, mercY(lat)*SC+OY];
 function ringPath(ring){
@@ -1444,6 +1468,7 @@ function renderCityDetail(city){
 }
 function showCityDetail(city){
   $("#arcdetail").innerHTML=renderCityDetail(city);
+  if(window.__setCtrl) window.__setCtrl(true);
   $("#arcdetail").scrollIntoView({behavior:"smooth",block:"start"});
 }
 function drawArcs(){
@@ -1897,6 +1922,17 @@ function lucky(){
 }
 function bindCtrl(){
   bindSearch("from"); bindSearch("to");
+  /* 控制区收纳筐：收起让位给结果；点搜索框自动展开；查询启动/看明细时自动收起 */
+  const setCtrl=off=>{
+    document.body.classList.toggle("ctrl-off",off);
+    const i=$("#ctrltog i"); if(i) i.textContent=off?"▸":"▾";
+    const s=$("#ctrlsum");
+    if(s) s.textContent=off?("已收起 · "+(filterTags().length||0)+" 项条件"):"";
+  };
+  $("#ctrltog").addEventListener("click",()=>setCtrl(!document.body.classList.contains("ctrl-off")));
+  $("#from").addEventListener("focus",()=>setCtrl(false));
+  $("#to").addEventListener("focus",()=>setCtrl(false));
+  window.__setCtrl=setCtrl;
   $("#theme").addEventListener("click",e=>{
     e.stopPropagation();
     const m=$("#thememenu");
@@ -2165,6 +2201,7 @@ function renderPairDetail(fc,tc){
 }
 function showArcDetail(fa,ta){
   $("#arcdetail").innerHTML=renderPairDetail(AIRP[fa][1],AIRP[ta][1]);
+  if(window.__setCtrl) window.__setCtrl(true);
   $("#arcdetail").scrollIntoView({behavior:"smooth",block:"start"});
 }
 function liveProgress(st){
@@ -2303,8 +2340,15 @@ $("#live").addEventListener("click",async()=>{
     j=await(await fetch(ap("/api/live/start"),{method:"POST",headers:{...apiHeaders(),"Content-Type":"application/json"},body:JSON.stringify(body)})).json();
   }catch{
     LIVE_API=null;   // 后端可能刚关掉，下次点击重新探测
-    toast("❌ 连不上本机服务——请确认 server.py 还在运行",3200);
-    $("#liveout").innerHTML='<div class="err">❌ 连不上本机服务（探测过的地址：同源 / 127.0.0.1:8000 / localhost:8000）。<br>确认 server.py 在运行；浏览器在另一台电脑的话先建隧道 ssh -L 8000:127.0.0.1:8000 用户@服务器。</div>';
+    if(SNAP){
+      liveResult({results:SNAP.results||[],summary:SNAP.summary||{},error:"",lines:[]});
+      $("#liveout").insertAdjacentHTML("afterbegin",
+        `<div class="err" style="border-color:var(--ac);color:var(--ink2)">📡 本机后端没连上（隧道断了或未开启）。先看最近快照（${SNAP.generated||""} 抓取，每 30 分钟更新）。<br>
+         要即时查询：同一 Wi-Fi 开 <a href="${"__LANURL__"}" style="color:#9cc4ff">${"__LANURL__"}</a>；外网设备先跑 ssh -L 8000:127.0.0.1:8000 用户@服务器，再刷新本页重试。</div>`);
+    }else{
+      toast("❌ 连不上本机服务——请确认 server.py 还在运行",3200);
+      $("#liveout").innerHTML='<div class="err">❌ 连不上本机服务（探测过的地址：同源 / 127.0.0.1:8000 / localhost:8000）。<br>确认 server.py 在运行；浏览器在另一台电脑的话先建隧道 ssh -L 8000:127.0.0.1:8000 用户@服务器。</div>';
+    }
     $("#liveout").scrollIntoView({behavior:"smooth",block:"nearest"});
     return;
   }
@@ -2326,6 +2370,7 @@ $("#live").addEventListener("click",async()=>{
   }
   LIVE.running=true; $("#live").disabled=true;
   $("#livecancel").style.display="";
+  if(window.__setCtrl) window.__setCtrl(true);   // 查询启动 → 收起控制区，把空间让给结果
   toast(`🛰 已启动：约 ${est.pairs*est.days} 次查询，预计 ${Math.max(1,Math.round(est.pairs*est.days*2/60))} 分钟`,3600);
   $("#liveout").innerHTML='<div class="pg">任务已启动…</div>';
   $("#liveout").scrollIntoView({behavior:"smooth",block:"start"});
