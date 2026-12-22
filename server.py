@@ -25,7 +25,7 @@ from datetime import datetime
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from types import SimpleNamespace
-from urllib.parse import urlsplit
+from urllib.parse import parse_qs, urlsplit
 
 BASE = Path(__file__).resolve().parent
 sys_path = str(BASE)
@@ -71,7 +71,7 @@ class LiveJob:
 
 
 JOB = LiveJob()
-CFG = SimpleNamespace(interval=30, max_queries=60, max_days=31)
+CFG = SimpleNamespace(interval=30, max_queries=60, max_days=31, allow_origins=(), key="")
 DATA, AIRPORTS = None, None
 IATA = {}
 _INDEX = None
@@ -289,11 +289,23 @@ class Handler(BaseHTTPRequestHandler):
 
     def _cors(self):
         o = self.headers.get("Origin") or ""
-        if o in self.ALLOWED_ORIGINS or o.startswith(self.ALLOWED_ORIGIN_PREFIXES):
+        ok = o in self.ALLOWED_ORIGINS or o.startswith(self.ALLOWED_ORIGIN_PREFIXES)
+        if not ok:
+            for pat in CFG.allow_origins:            # "*." 开头 = 后缀匹配（如 *.trycloudflare.com）
+                if pat.startswith("*.") and o.endswith(pat[1:]): ok = True; break
+                if o.startswith(pat): ok = True; break
+        if ok:
             self.send_header("Access-Control-Allow-Origin", o)
             self.send_header("Vary", "Origin")
             self.send_header("Access-Control-Allow-Methods", "GET, POST, OPTIONS")
-            self.send_header("Access-Control-Allow-Headers", "Content-Type")
+            self.send_header("Access-Control-Allow-Headers", "Content-Type, X-FFL-Key")
+
+    def _authed(self):
+        """CFG.key 为空 = 不启用；否则校验 X-FFL-Key 头或 ?key= 参数。"""
+        if not CFG.key:
+            return True
+        q = parse_qs(urlsplit(self.path).query).get("key", [""])
+        return (self.headers.get("X-FFL-Key") or q[0]) == CFG.key
 
     def _send(self, code, body, ctype="application/json; charset=utf-8"):
         self.send_response(code)
@@ -317,6 +329,9 @@ class Handler(BaseHTTPRequestHandler):
     def do_GET(self):
         path = urlsplit(self.path).path
         if path == "/api/live/status":
+            if not self._authed():
+                self._json({"ok": False, "error": "需要密钥（X-FFL-Key 或 ?key=）"}, 401)
+                return
             self._json(JOB.snapshot())
             return
         f = WEB / (path.lstrip("/") or "index.html")
@@ -328,6 +343,9 @@ class Handler(BaseHTTPRequestHandler):
     def do_POST(self):
         if self.path != "/api/live/start" and self.path != "/api/live/cancel":
             self._send(404, b"not found", "text/plain")
+            return
+        if not self._authed():
+            self._json({"ok": False, "error": "需要密钥（X-FFL-Key 或 ?key=）"}, 401)
             return
         if self.path == "/api/live/cancel":
             JOB.cancel = True
@@ -362,14 +380,22 @@ class Handler(BaseHTTPRequestHandler):
 def main():
     ap = argparse.ArgumentParser(description="飞飞乐本机服务（静态页 + 实时余票 API）")
     ap.add_argument("--port", type=int, default=8000)
+    ap.add_argument("--host", default="127.0.0.1", help="绑定地址（默认 127.0.0.1；配合隧道无需改）")
     ap.add_argument("--interval", type=float, default=0.1, help="每次请求间隔秒（默认 0.1；瓶颈是接口延迟，被限流会自动退避）")
     ap.add_argument("--max-queries", type=int, default=60, help="单次任务查询上限（默认 60）")
+    ap.add_argument("--allow-origin", action="append", default=[],
+                    help="额外出战的 CORS 允许源：前缀或 *.后缀（如 *.trycloudflare.com），可多次")
+    ap.add_argument("--key", default="", help="共享密钥：设置后 /api/* 需带 X-FFL-Key 头或 ?key=（暴露公网时建议）")
     a = ap.parse_args()
     CFG.interval = max(0.1, a.interval)
     CFG.max_queries = a.max_queries
+    CFG.allow_origins = tuple(a.allow_origin)
+    CFG.key = a.key
     prepare()
-    srv = ThreadingHTTPServer(("127.0.0.1", a.port), Handler)
-    print(f"✅ http://127.0.0.1:{a.port}  （频控 {CFG.interval}s，单任务上限 {CFG.max_queries} 次查询）")
+    srv = ThreadingHTTPServer((a.host, a.port), Handler)
+    print(f"✅ http://{a.host}:{a.port}  （频控 {CFG.interval}s，单任务上限 {CFG.max_queries} 次查询"
+          + (f"，额外来源 {len(a.allow_origin)} 个" if a.allow_origin else "")
+          + ("，密钥保护" if a.key else "") + "）")
     srv.serve_forever()
 
 

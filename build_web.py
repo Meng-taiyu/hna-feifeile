@@ -2046,13 +2046,19 @@ function liveResult(st){
   const hit=[...new Set((st.results||[]).filter(r=>(r.flights||[]).some(f=>fflPrice(f)!=null)).map(r=>r.fc+"→"+r.tc))];
   if(hit.length) setTimeout(()=>toast("🗺 地图上发光的航线 = 查到有票："+hit.slice(0,4).join("、")+(hit.length>4?" 等":""),4200),400);
 }
-/* API 基址自动探测：同源（server.py 自托管）→ 本机 8000（GitHub Pages / 文件打开 + 本机后端） */
-const LIVE_BASES=["","http://127.0.0.1:8000","http://localhost:8000"];
+/* API 基址：同源 → 已保存的自定义后端（?api= 或面板里填）→ 本机 8000（Pages/文件打开 + 本机后端） */
 let LIVE_API=null;               // "" = 同源；探测成功后粘住
+const liveSaved=()=>localStorage.getItem("ffl-api")||"";
+const liveKey=()=>localStorage.getItem("ffl-key")||"";
+function liveBases(){
+  const s=liveSaved().replace(/\/+$/,"");
+  return [...(s?[s]:[]), "", "http://127.0.0.1:8000", "http://localhost:8000"];
+}
 async function apiProbe(){
-  for(const b of LIVE_BASES){
+  for(const b of liveBases()){
     try{
-      const r=await fetch(b+"/api/live/status",{signal:AbortSignal.timeout(1500)});
+      const h=liveKey()?{"X-FFL-Key":liveKey()}:{};
+      const r=await fetch(b+"/api/live/status",{headers:h,signal:AbortSignal.timeout(1500)});
       if(r.ok){
         const j=await r.json().catch(()=>null);
         if(j && typeof j.running==="boolean"){ LIVE_API=b; return b; }
@@ -2062,10 +2068,11 @@ async function apiProbe(){
   return null;
 }
 const ap=p=>(LIVE_API||"")+p;    // p 形如 /api/live/status
+const apiHeaders=()=>liveKey()?{"X-FFL-Key":liveKey()}:{};
 async function pollLive(){
   LIVE.timer=setInterval(async()=>{
     let st;
-    try{ st=await(await fetch(ap("/api/live/status"))).json(); }catch{ return; }
+    try{ st=await(await fetch(ap("/api/live/status"),{headers:apiHeaders()})).json(); }catch{ return; }
     if(st.running){ liveProgress(st); return; }
     clearInterval(LIVE.timer); LIVE.timer=null;
     liveResult(st);
@@ -2095,18 +2102,33 @@ $("#live").addEventListener("click",async()=>{
   if(LIVE_API===null){
     const b=await apiProbe();
     if(!b){
-      $("#liveout").innerHTML=`<div class="err">❌ 没找到实时服务后端——静态页面本身连不了海航接口，需要本机 server.py 代理。<br>
+      $("#liveout").innerHTML=`<div class="err">❌ 没找到实时服务后端——静态页面本身连不了海航接口，需要 server.py 代理。<br>
         ① 在放有本仓库 + data/curl.txt 的机器上运行 <b>python3 server.py</b>（默认 127.0.0.1:8000）<br>
-        ② 若浏览器在另一台电脑上：先建隧道 <b>ssh -L 8000:127.0.0.1:8000 用户@服务器</b>，再刷新本页<br>
-        ③ 后端就绪后再点「查实时余票」——页面会自动探测 同源 / 127.0.0.1:8000 / localhost:8000</div>`;
+        ② 浏览器在另一台设备时：建隧道 <b>ssh -L 8000:127.0.0.1:8000 用户@服务器</b>，或在服务器上开
+        <b>cloudflared tunnel --url http://127.0.0.1:8000</b> 拿一个 HTTPS 地址<br>
+        ③ 就绪后再点「查实时余票」（自动探测 同源 / 127.0.0.1:8000 / localhost:8000），或直接填地址：
+        <div style="display:flex;gap:6px;margin-top:8px;align-items:center">
+          <input id="apiurl" placeholder="https://xxxx.trycloudflare.com 或 http://192.168.1.10:8000"
+            style="flex:1;min-width:0;background:var(--panel2);border:1px solid var(--line);border-radius:9px;
+            color:var(--ink);padding:7px 10px;font-size:16px;outline:none">
+          <button id="apisave" class="linkbtn" style="margin-top:0;padding:6px 14px;white-space:nowrap">连接</button>
+        </div></div>`;
       $("#liveout").scrollIntoView({behavior:"smooth",block:"nearest"});
+      $("#apisave").addEventListener("click",async()=>{
+        const u=$("#apiurl").value.trim().replace(/\/+$/,"");
+        if(!u){ toast("先填后端地址"); return; }
+        localStorage.setItem("ffl-api",u);
+        const ok=await apiProbe();
+        if(ok){ toast("🔗 已连接 "+(ok||"（同源）")); $("#liveout").innerHTML=""; }
+        else toast("❌ 这个地址也连不上——确认 server.py 在跑、地址正确、来源在 CORS 白名单");
+      });
       return;
     }
     toast("🔗 已连接实时服务 "+(b||"（同源）"),2400);
   }
   let j;
   try{
-    j=await(await fetch(ap("/api/live/start"),{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify(body)})).json();
+    j=await(await fetch(ap("/api/live/start"),{method:"POST",headers:{...apiHeaders(),"Content-Type":"application/json"},body:JSON.stringify(body)})).json();
   }catch{
     LIVE_API=null;   // 后端可能刚关掉，下次点击重新探测
     toast("❌ 连不上本机服务——请确认 server.py 还在运行",3200);
@@ -2137,7 +2159,7 @@ $("#live").addEventListener("click",async()=>{
   $("#liveout").scrollIntoView({behavior:"smooth",block:"start"});
   pollLive();
 });
-$("#livecancel").addEventListener("click",()=>fetch(ap("/api/live/cancel"),{method:"POST"}));
+$("#livecancel").addEventListener("click",()=>fetch(ap("/api/live/cancel"),{method:"POST",headers:apiHeaders()}));
 
 /* ── KPI 数字滚动 ── */
 function countUp(el,n,ms=850){
@@ -2170,8 +2192,10 @@ function countUp(el,n,ms=850){
   countUp($("#kA"),AIRP.length);
   countUp($("#kD"),Math.round((new Date(D.max_date+"T00:00:00")-new Date(D.min_date+"T00:00:00"))/86400000)+1);
   fitProj(); bindMap(); bindCtrl(); drawMap();
-  // URL 参数直达：?q=广东>云南&date=2027-01-10&prods=666,499&direct=1
+  // URL 参数直达：?q=广东>云南&date=2027-01-10&prods=666,499&direct=1&api=后端地址&key=共享密钥
   const qp=new URLSearchParams(location.search);
+  if(qp.get("api")) localStorage.setItem("ffl-api",qp.get("api").replace(/\/+$/,""));
+  if(qp.get("key")) localStorage.setItem("ffl-key",qp.get("key"));
   const q=qp.get("q");
   if(q){
     const parts=q.split(/[>→~,,]/).filter(Boolean);
