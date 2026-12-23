@@ -17,13 +17,10 @@
 
 import base64
 import gzip
-import io
 import json
 import re
-import string as _string
 import sys
 from datetime import datetime
-from pathlib import Path
 
 from .paths import PROJECT_ROOT as BASE
 DATA = BASE / "data"
@@ -53,56 +50,6 @@ PRODUCTS = [
 def gb64(obj):
     return base64.b64encode(gzip.compress(
         json.dumps(obj, ensure_ascii=False, separators=(",", ":")).encode("utf-8"), 9)).decode()
-
-
-# 思源宋体（Noto Serif CJK SC）：按「页面 UI + 数据」实际用到的字符集做子集内嵌，
-# 单文件保持全离线。找不到系统字体或 fonttools 时优雅降级到系统宋体栈。
-SERIF_FACES = [
-    ("/usr/share/fonts/opentype/noto/NotoSerifCJK-Regular.ttc", 400),
-    ("/usr/share/fonts/opentype/noto/NotoSerifCJK-Bold.ttc", 700),
-]
-
-
-def embed_serif_faces(template, payload):
-    """返回 {weight: base64(woff2)}；失败返回 None。"""
-    try:
-        from fontTools.ttLib import TTCollection, TTFont
-        from fontTools import subset as ftsubset
-    except ImportError:
-        print("⚠ fonttools 未安装，跳过字体内嵌（pip3 install fonttools brotli）")
-        return None
-    charset = set(template) | set(json.dumps(payload, ensure_ascii=False)) | set(_string.printable)
-    charset |= set("，。、；：！？（）《》「」『』—～…·×°↑↓")
-    text = "".join(sorted(charset))
-    out = {}
-    for path, weight in SERIF_FACES:
-        if not Path(path).exists():
-            print(f"⚠ 未找到 {path}，跳过字体内嵌")
-            return None
-        coll = TTCollection(path, lazy=True)
-        idx = None
-        for i, f in enumerate(coll.fonts):
-            if (f["name"].getDebugName(1) or "") == "Noto Serif CJK SC":
-                idx = i
-                break
-        if idx is None:
-            print(f"⚠ {path} 中没有 Noto Serif CJK SC，跳过字体内嵌")
-            return None
-        font = TTFont(path, fontNumber=idx, lazy=True)
-        opts = ftsubset.Options()
-        opts.flavor = "woff2"
-        opts.ignore_missing_glyphs = True
-        opts.desubroutinize = True          # CFF 去 subroutine，子集更小
-        opts.layout_features = ["kern", "liga", "calt"]
-        ss = ftsubset.Subsetter(options=opts)
-        ss.populate(text=text)
-        ss.subset(font)
-        font.flavor = "woff2"
-        buf = io.BytesIO()
-        font.save(buf)
-        out[weight] = base64.b64encode(buf.getvalue()).decode()
-        print(f"  字体子集 w{weight}: {len(out[weight]) * 3 // 4 // 1024} KB · {len(charset)} 字符")
-    return out
 
 
 def r3(v):
@@ -225,14 +172,10 @@ def main():
 
     PAYLOAD = gb64(payload)
     GEODATA = gb64(geo_pack)
-    fonts = embed_serif_faces(TEMPLATE, payload)
-    FONT_R = fonts[400] if fonts else ""
-    FONT_B = fonts[700] if fonts else ""
 
     html = TEMPLATE
     for token, val in [
         ("__PAYLOAD__", PAYLOAD), ("__GEO__", GEODATA),
-        ("__FONT_R__", FONT_R), ("__FONT_B__", FONT_B),
         ("__MINDATE__", d["min_date"]), ("__MAXDATE__", d["max_date"]),
         ("__GENERATED__", d["generated"]),
         ("__LANURL__", lan_url()), ("__TSURL__", TS_URL),
@@ -254,16 +197,15 @@ TEMPLATE = r"""<!DOCTYPE html>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, viewport-fit=cover, interactive-widget=resizes-content">
 <meta name="theme-color" content="#0a0f1e">
-<title>随心航图 · 海航飞飞乐票源</title>
+<title>随心飞 · 航线图</title>
 <script>
-/* 主题在渲染前就位，避免闪色；?theme= 直达（dark/radar/synth/brutal/crt）；默认琥珀终端 */
+/* 主题在渲染前就位，避免闪色；?theme=dark|light 直达；未选过时默认深色 */
 (function(){
-  var T=["dark","radar","synth","brutal","crt"];
+  var T=["dark","light"];
   var p=new URLSearchParams(location.search).get("theme");
   var s=localStorage.getItem("ffl-theme-v2");
-  var t=T.includes(p)?p:(T.includes(s)?s:"crt");
+  var t=T.includes(p)?p:(T.includes(s)?s:"dark");
   document.documentElement.dataset.theme=t;
-  document.documentElement.setAttribute("data-theme",t);
 })();
 /* 手机端判定（渲染前就位）：视口宽度为主；UA / 短边兜底——
    部分 App 内置浏览器无视 viewport meta（按 980px 排版），媒体查询会失灵 */
@@ -291,6 +233,13 @@ TEMPLATE = r"""<!DOCTYPE html>
   --track:#1a2547;
   --p666:#e85058; --p2666:#8f7bff; --p66666:#a56a00; --p499:#0d9488;
   --r-lg:18px; --r-md:12px; --r-sm:9px;
+  /* 字体：系统无衬线栈（不内嵌字体，离线单文件更小）；西文/数字走系统 UI 字体，中文按平台回退 */
+  --font:system-ui,-apple-system,"Segoe UI",Roboto,"PingFang SC","HarmonyOS Sans SC","MiSans",
+    "Hiragino Sans GB","Microsoft YaHei","Noto Sans CJK SC","Source Han Sans SC",sans-serif;
+  /* 字号阶梯：全站只用这 6 级（手机输入框另用 16px，防 iOS 聚焦自动放大） */
+  --fs-11:11px; --fs-12:12px; --fs-13:13px; --fs-15:15px; --fs-18:18px; --fs-24:24px;
+  /* 图标：内联 SVG（见 body 开头的 <symbol> 表），描边随文字色 */
+  --ic-sm:16px; --ic-md:20px; --ic-lg:24px; --ic-xl:32px;
   /* 主题化部件（深色） */
   --pop:rgba(18,27,54,.95);
   --gradtop:linear-gradient(180deg,rgba(10,15,30,.88),rgba(10,15,30,.35) 75%,transparent);
@@ -299,7 +248,7 @@ TEMPLATE = r"""<!DOCTYPE html>
   --apc:#9fb6e8; --apcedge:#0d1428; --apl:#8fa0c9; --aplring:rgba(10,15,30,.68);
   --hl:#fff; --scroll:#2a3a68; --spintrack:#1e2c56;
 }
-/* ── 浅色「纸上航图」主题（产品色已过浅面全对校验 #f2f1ec） ── */
+/* ── 浅色主题（产品色已过浅面全对校验 #f2f1ec；省份色阶与产品色见 JS THEMES.light） ── */
 html[data-theme="light"]{
   color-scheme: light;
   --bg:#f2f1ec;
@@ -334,7 +283,6 @@ html[data-theme="light"] .it:hover{background:rgba(42,120,214,.07);border-color:
 html[data-theme="light"] .it .no{color:#0f2749}
 html[data-theme="light"] .it .rt{color:#5c6470}
 html[data-theme="light"] .grp{color:#1c5cab}
-html[data-theme="light"] .bo{color:#8a5a00;background:rgba(165,106,0,.1);border-color:rgba(165,106,0,.35)}
 html[data-theme="light"] .ftag{background:rgba(42,120,214,.1);border-color:rgba(42,120,214,.45);color:#1c5cab}
 html[data-theme="light"] .ftag i{background:rgba(23,24,28,.08);color:var(--ink2)}
 html[data-theme="light"] .ftag:hover{background:rgba(208,59,59,.12);border-color:var(--p2666);color:#a12626}
@@ -344,306 +292,57 @@ html[data-theme="light"] .linkbtn{background:rgba(42,120,214,.12);border-color:r
 html[data-theme="light"] .linkbtn:hover{background:rgba(42,120,214,.24);color:#0f2749}
 html[data-theme="light"] .plane{fill:#17181c}
 html[data-theme="light"] .halo{stroke:#2a78d6}
-/* ── 黑金航图主题（60-30-10：黑底 60% · 中性香槟 30% · 金属金点缀 ≤10%。
-   金只出现在：标题/logo 金属渐变、主 CTA、细金线、选中态、实时发光弧线；
-   其余一律中性暖灰——大面积染金=土。产品色在 #0b0a08 上全对校验 PASS ── */
-html[data-theme="gold"]{
-  color-scheme: dark;
-  --bg:#0b0a08;
-  --panel:rgba(20,18,14,.8);
-  --panel2:rgba(28,25,19,.85);
-  --line:rgba(212,175,55,.14);
-  --hair:#26221a;
-  --ink:#ece5d8; --ink2:#a89e8c; --ink3:#6f685a;
-  --ac:#d4af37; --ac2:#f0d060;
-  --bar:#d4af37;
-  --track:#1d1a14;
-  --p666:#e85058; --p2666:#8f7bff; --p66666:#9c781c; --p499:#0d9488;
-  --pop:rgba(21,19,15,.96);
-  --gradtop:linear-gradient(180deg,rgba(11,10,8,.92),rgba(11,10,8,.35) 75%,transparent);
-  --gradgrp:linear-gradient(180deg,rgba(20,18,14,.97) 80%,transparent);
-  --provnone:#0d0b08; --grat:#1f1c14; --provstroke:#26221a;
-  --apc:#d5c9a8; --apcedge:#0b0a08; --apl:#a89e8c; --aplring:rgba(11,10,8,.72);
-  --hl:#f3dfa0; --scroll:#332e24; --spintrack:#26221a;
-}
-html[data-theme="gold"] #space{background:
-  radial-gradient(1200px 700px at 80% -12%, rgba(212,175,55,.06), transparent 60%),
-  var(--bg)}
-html[data-theme="gold"] #logo{background:linear-gradient(135deg,#8c6d1f,#f6e27a);
-  box-shadow:0 4px 18px rgba(212,175,55,.25),inset 0 1px 0 rgba(255,255,255,.18)}
-html[data-theme="gold"] #title h1{background:linear-gradient(100deg,#f6e27a,#d4af37 55%,#9a7b24);
-  -webkit-background-clip:text;background-clip:text}
-/* KPI 数字：金属渐变（小面积高亮点睛） */
-html[data-theme="gold"] .ktile .kv{background:linear-gradient(180deg,#f6e27a,#cfa62e);
-  -webkit-background-clip:text;background-clip:text;color:transparent}
-html[data-theme="gold"] .sugg .sg:hover,html[data-theme="gold"] .sugg .sg.on{background:rgba(255,255,255,.05)}
-html[data-theme="gold"] .sugg .tag.p{color:#d4af37;background:rgba(212,175,55,.1);border-color:rgba(212,175,55,.35)}
-html[data-theme="gold"] .chip.on{background:rgba(255,255,255,.05)}
-html[data-theme="gold"] .it:hover{background:rgba(255,255,255,.045);border-color:rgba(212,175,55,.22)}
-html[data-theme="gold"] .it .no{color:#e9dfc8}
-html[data-theme="gold"] .grp{color:#d4af37}
-html[data-theme="gold"] .ftag{background:transparent;border-color:rgba(212,175,55,.35);color:#d4af37}
-html[data-theme="gold"] .ftag i{background:rgba(255,255,255,.08);color:var(--ink2)}
-html[data-theme="gold"] .ftag:hover{background:rgba(232,80,88,.14);border-color:var(--p666);color:#ffd9db}
-html[data-theme="gold"] .ftag:hover i{background:var(--p666);color:#fff}
-html[data-theme="gold"] .qd button.on{color:#d4af37;background:transparent;border-color:#d4af37}
-html[data-theme="gold"] .sw input:checked+i{background:rgba(212,175,55,.55);border-color:#d4af37}
-/* 主 CTA：全页唯一的大面积金属金 */
-html[data-theme="gold"] .linkbtn{background:linear-gradient(135deg,#f0d060,#c89b2e);
-  border-color:#a5841f;color:#141006;font-weight:700}
-html[data-theme="gold"] .linkbtn:hover{background:linear-gradient(135deg,#f6e27a,#d4af37);color:#0b0a08}
-html[data-theme="gold"] .lb{background:rgba(212,175,55,.08);border-color:rgba(212,175,55,.35);color:#e9d98f}
-html[data-theme="gold"] .prov.selF{stroke:#d4af37}
-html[data-theme="gold"] .prov.selT{stroke:#e9dfc8}
-html[data-theme="gold"] .plane{fill:#f3dfa0}
-html[data-theme="gold"] .halo{stroke:#d4af37}
-html[data-theme="gold"] #credit{color:#57503f}
-/* ── B「石墨蓝灰」GitHub 风（#161b22 面板，产品色过全对校验） ── */
-html[data-theme="graphite"]{
-  color-scheme: dark;
-  --bg:#0d1117;
-  --panel:rgba(22,27,34,.8);
-  --panel2:rgba(28,33,40,.9);
-  --line:rgba(240,246,252,.1);
-  --hair:#21262d;
-  --ink:#e6edf3; --ink2:#9aa4ae; --ink3:#6e7681;
-  --ac:#2f81f7; --ac2:#a371f7;
-  --bar:#2f81f7;
-  --track:#1b222b;
-  --p666:#e85058; --p2666:#a371f7; --p66666:#a56a00; --p499:#0d9488;
-  --pop:rgba(28,33,40,.96);
-  --gradtop:linear-gradient(180deg,rgba(13,17,23,.9),rgba(13,17,23,.35) 75%,transparent);
-  --gradgrp:linear-gradient(180deg,rgba(22,27,34,.97) 80%,transparent);
-  --provnone:#141a22; --grat:#1c242e; --provstroke:#2d3d50;
-  --apc:#9fb0c0; --apcedge:#0d1117; --apl:#8b98a6; --aplring:rgba(13,17,23,.7);
-  --hl:#fff; --scroll:#2d3d50; --spintrack:#21262d;
-}
-html[data-theme="graphite"] #space{background:
-  radial-gradient(1100px 640px at 78% -10%, rgba(47,129,247,.10), transparent 62%),
-  radial-gradient(900px 600px at -12% 108%, rgba(163,113,247,.07), transparent 60%),
-  var(--bg)}
-html[data-theme="graphite"] #title h1{background:linear-gradient(90deg,#79b8ff,#b392f0 55%,#ffb0a8);
-  -webkit-background-clip:text;background-clip:text}
-/* ── C「塔台琥珀」FR24 雷达风（近黑 + 琥珀强调，产品色过全对校验） ── */
-html[data-theme="radar"]{
-  color-scheme: dark;
-  --bg:#0e1116;
-  --panel:rgba(20,23,28,.82);
-  --panel2:rgba(25,29,35,.92);
-  --line:rgba(240,244,248,.09);
-  --hair:#21262e;
-  --ink:#f2f4f7; --ink2:#98a2ae; --ink3:#5f6975;
-  --ac:#e8a13c; --ac2:#a371f7;
-  --bar:#e8a13c;
-  --track:#1d232b;
-  --p666:#e85058; --p2666:#a371f7; --p66666:#a56a00; --p499:#0d9488;
-  --pop:rgba(25,29,35,.96);
-  --gradtop:linear-gradient(180deg,rgba(14,17,22,.9),rgba(14,17,22,.35) 75%,transparent);
-  --gradgrp:linear-gradient(180deg,rgba(20,23,28,.97) 80%,transparent);
-  --provnone:#12151a; --grat:#1d242d; --provstroke:#2e3742;
-  --apc:#e8a13c; --apcedge:#0e1116; --apl:#96a0ac; --aplring:rgba(14,17,22,.72);
-  --hl:#fff; --scroll:#2e3742; --spintrack:#21262e;
-}
-html[data-theme="radar"] #space{background:
-  radial-gradient(1100px 640px at 78% -10%, rgba(232,161,60,.09), transparent 62%),
-  radial-gradient(900px 600px at -12% 108%, rgba(232,161,60,.05), transparent 60%),
-  var(--bg)}
-html[data-theme="radar"] #title h1{background:linear-gradient(90deg,#ffd08a,#ffc9a0 55%,#f2b6c0);
-  -webkit-background-clip:text;background-clip:text}
-html[data-theme="radar"] .logo{background:linear-gradient(135deg,#c87f1e,#e8a13c)}
-html[data-theme="radar"] .btrack i{background:var(--ac)}
-/* ── D「石墨靛紫」Linear 风（微紫石墨 + 靛紫强调，产品色过全对校验） ── */
-html[data-theme="indigo"]{
-  color-scheme: dark;
-  --bg:#191a23;
-  --panel:rgba(33,34,48,.8);
-  --panel2:rgba(40,42,58,.92);
-  --line:rgba(160,166,200,.14);
-  --hair:#2e3042;
-  --ink:#f7f8fa; --ink2:#9ba0b5; --ink3:#6b7089;
-  --ac:#5e6ad2; --ac2:#8f7bff;
-  --bar:#5e6ad2;
-  --track:#262838;
-  --p666:#e85058; --p2666:#8f7bff; --p66666:#a56a00; --p499:#0d9488;
-  --pop:rgba(40,42,58,.96);
-  --gradtop:linear-gradient(180deg,rgba(25,26,35,.9),rgba(25,26,35,.35) 75%,transparent);
-  --gradgrp:linear-gradient(180deg,rgba(33,34,48,.97) 80%,transparent);
-  --provnone:#1f2029; --grat:#26283a; --provstroke:#3b3f56;
-  --apc:#a2a8c4; --apcedge:#191a23; --apl:#9298b2; --aplring:rgba(25,26,35,.7);
-  --hl:#fff; --scroll:#3b3f56; --spintrack:#2e3042;
-}
-html[data-theme="indigo"] #space{background:
-  radial-gradient(1100px 640px at 78% -10%, rgba(94,106,210,.16), transparent 62%),
-  radial-gradient(900px 600px at -12% 108%, rgba(143,123,255,.08), transparent 60%),
-  var(--bg)}
-html[data-theme="indigo"] #title h1{background:linear-gradient(90deg,#aebafc,#c4b2ff 55%,#f0b6c8);
-  -webkit-background-clip:text;background-clip:text}
-/* ── E「合成波」SynthWave '84 风（深紫 + 霓虹粉/青，产品色过全对校验） ── */
-html[data-theme="synth"]{
-  color-scheme: dark;
-  --bg:#262143;
-  --panel:rgba(43,33,68,.82);
-  --panel2:rgba(54,42,84,.92);
-  --line:rgba(255,126,219,.16);
-  --hair:#3a2d5c;
-  --ink:#f1f0ff; --ink2:#b6b0d8; --ink3:#7d76a3;
-  --ac:#36d1e0; --ac2:#ff7edb;
-  --bar:#36d1e0;
-  --track:#332851;
-  --p666:#fd3f5e; --p2666:#9d50e0; --p66666:#9a6a10; --p499:#149cae;
-  --pop:rgba(54,42,84,.96);
-  --gradtop:linear-gradient(180deg,rgba(38,33,67,.9),rgba(38,33,67,.35) 75%,transparent);
-  --gradgrp:linear-gradient(180deg,rgba(43,33,68,.97) 80%,transparent);
-  --provnone:#221a38; --grat:#3a2d5c; --provstroke:#51407a;
-  --apc:#7ee8f0; --apcedge:#262143; --apl:#a49dd0; --aplring:rgba(38,33,67,.7);
-  --hl:#fff; --scroll:#51407a; --spintrack:#3a2d5c;
-}
-html[data-theme="synth"] #space{background:
-  radial-gradient(1100px 640px at 78% -10%, rgba(255,126,219,.13), transparent 62%),
-  radial-gradient(900px 600px at -12% 108%, rgba(54,209,224,.10), transparent 60%),
-  var(--bg)}
-html[data-theme="synth"] #title h1{background:linear-gradient(90deg,#ff7edb,#36d1e0 60%,#fede5d);
-  -webkit-background-clip:text;background-clip:text}
-html[data-theme="synth"] .logo{background:linear-gradient(135deg,#ff2e97,#36d1e0)}
-/* ── F「新粗野」Neo-Brutalism（奶油底 + 黑描边 + 硬投影，产品色过全对校验） ── */
-html[data-theme="brutal"]{
-  color-scheme: light;
-  --bg:#fffdf5;
-  --panel:rgba(255,253,245,.94);
-  --panel2:rgba(250,247,238,.95);
-  --line:#17181c;
-  --hair:#e3dcc8;
-  --ink:#17181c; --ink2:#43454d; --ink3:#85878f;
-  --ac:#1f4fd8; --ac2:#e02f3d;
-  --bar:#17181c;
-  --track:#efe9d8;
-  --p666:#e02f3d; --p2666:#1f4fd8; --p66666:#eda100; --p499:#00a86b;
-  --pop:rgba(255,253,245,.98);
-  --gradtop:linear-gradient(180deg,rgba(255,253,245,.95),rgba(255,253,245,.3) 75%,transparent);
-  --gradgrp:linear-gradient(180deg,rgba(255,253,245,.98) 80%,transparent);
-  --provnone:#f3ead8; --grat:#e8e2d0; --provstroke:#17181c;
-  --apc:#17181c; --apcedge:#fffdf5; --apl:#43454d; --aplring:rgba(255,253,245,.9);
-  --hl:#17181c; --scroll:#17181c; --spintrack:#e3dcc8;
-}
-html[data-theme="brutal"] #space{background:
-  radial-gradient(1100px 640px at 78% -10%, rgba(255,220,88,.20), transparent 62%),
-  radial-gradient(900px 600px at -12% 108%, rgba(31,79,216,.07), transparent 60%),
-  var(--bg)}
-html[data-theme="brutal"] #space::before{opacity:0}
-html[data-theme="brutal"] #title h1{background:none;color:#17181c;
-  -webkit-background-clip:initial;background-clip:initial}
-html[data-theme="brutal"] #logo,
-html[data-theme="brutal"] #panel,
-html[data-theme="brutal"] #tools button,
-html[data-theme="brutal"] #legend,
-html[data-theme="brutal"] #toast{
-  border:1.6px solid #17181c !important;
-  box-shadow:3px 3px 0 #17181c;
-}
-html[data-theme="brutal"] #logo{background:#ffdc58}
-html[data-theme="brutal"] .chip,
-html[data-theme="brutal"] .ftag,
-html[data-theme="brutal"] .pd,
-html[data-theme="brutal"] .wd,
-html[data-theme="brutal"] .sw i,
-html[data-theme="brutal"] .qd button,
-html[data-theme="brutal"] .tog input[type=date]{color-scheme:dark;color-scheme:dark;
-  border:1.4px solid #17181c !important;
-}
-html[data-theme="brutal"] .chip.on{background:#ffdc58}
-html[data-theme="brutal"] .btrack,
-html[data-theme="brutal"] .btrack i{border-radius:0}
-html[data-theme="brutal"] .it .no{color:#17181c}
-html[data-theme="brutal"] .it .rt{color:#5c6470}
-html[data-theme="brutal"] .it .tm{color:#43454d}
-html[data-theme="brutal"] .it .rr{color:#85878f}
-html[data-theme="brutal"] .it:hover{background:rgba(31,79,216,.06);border-color:#17181c}
-html[data-theme="brutal"] .grp{color:#b3541e}
-html[data-theme="brutal"] .bo{color:#8a5a00;background:rgba(237,161,0,.14);border:1px solid #17181c}
-html[data-theme="brutal"] .qd button.on{color:#17181c;background:#ffdc58}
-html[data-theme="brutal"] .sw input:checked+i{background:#ffdc58;border-color:#17181c}
-html[data-theme="brutal"] .sw input:checked+i::after{background:#17181c}
-html[data-theme="brutal"] .linkbtn{background:#ffdc58;border:1.4px solid #17181c;color:#17181c;
-  box-shadow:2px 2px 0 #17181c;border-radius:8px}
-html[data-theme="brutal"] .linkbtn:hover{background:#ffe98a}
-html[data-theme="brutal"] .ftag{background:#fff;border-color:#17181c;color:#17181c;
-  box-shadow:2px 2px 0 #17181c;border-radius:8px}
-html[data-theme="brutal"] .ftag i{background:#17181c;color:#fff}
-html[data-theme="brutal"] .ftag:hover{background:#ffdc58;border-color:#17181c;color:#17181c;
-  box-shadow:2px 2px 0 #e02f3d}
-html[data-theme="brutal"] .fclear{border:1.4px dashed #17181c;color:#43454d}
-html[data-theme="brutal"] .fclear:hover{background:#ffdc58;color:#17181c;border-color:#17181c}
-html[data-theme="brutal"] .sugg .tag.p{color:#1f4fd8;background:rgba(31,79,216,.08);border-color:#17181c}
-html[data-theme="brutal"] .sugg .tag.c{color:#00a86b;background:rgba(0,168,107,.08);border-color:#17181c}
-html[data-theme="brutal"] .sugg .sg:hover,.sugg .sg.on{background:rgba(255,220,88,.5)}
-html[data-theme="brutal"] .halo{stroke:#e02f3d}
-html[data-theme="brutal"] .lb{background:#fff;border:1.2px solid #17181c;color:#17181c;box-shadow:2px 2px 0 #17181c}
-html[data-theme="brutal"] .kp{background:rgba(255,253,245,.9);border:1.4px solid #17181c;box-shadow:2px 2px 0 #17181c}
-/* ── G「琥珀终端」CRT/Bloomberg 风（暖黑 + 琥珀单色，产品色过全对校验） ── */
-html[data-theme="crt"]{
-  color-scheme: dark;
-  --bg:#0b0906;
-  --panel:rgba(22,18,12,.85);
-  --panel2:rgba(30,25,17,.92);
-  --line:rgba(255,176,0,.14);
-  --hair:#241f18;
-  --ink:#ffe9c4; --ink2:#c9a86a; --ink3:#8a744e;
-  --ac:#ffb000; --ac2:#a371f7;
-  --bar:#ffb000;
-  --track:#1c1710;
-  --p666:#e85058; --p2666:#a371f7; --p66666:#a56a00; --p499:#0d9488;
-  --pop:rgba(30,25,17,.96);
-  --gradtop:linear-gradient(180deg,rgba(11,9,6,.9),rgba(11,9,6,.35) 75%,transparent);
-  --gradgrp:linear-gradient(180deg,rgba(22,18,12,.97) 80%,transparent);
-  --provnone:#0f0c08; --grat:#1e1912; --provstroke:#332c20;
-  --apc:#ffb000; --apcedge:#0b0906; --apl:#b09468; --aplring:rgba(11,9,6,.72);
-  --hl:#fff; --scroll:#332c20; --spintrack:#241f18;
-}
-html[data-theme="crt"] #space{background:
-  radial-gradient(1100px 640px at 78% -10%, rgba(255,176,0,.08), transparent 62%),
-  radial-gradient(900px 600px at -12% 108%, rgba(255,176,0,.04), transparent 60%),
-  var(--bg)}
-html[data-theme="crt"] #title h1{background:linear-gradient(90deg,#ffd08a,#ffb000 55%,#f2e2b6);
-  -webkit-background-clip:text;background-clip:text}
-html[data-theme="crt"] .logo{background:linear-gradient(135deg,#b37400,#ffb000)}
+html[data-theme="light"] .apc:hover,html[data-theme="light"] .apc.end{fill:var(--hl)}
+html[data-theme="light"] .fclear:hover{color:#a12626;border-color:var(--p666)}
+html[data-theme="light"] .lb{background:rgba(42,120,214,.1);border-color:rgba(42,120,214,.4);color:#1c5cab}
+html[data-theme="light"] #arcdetail .hd{color:#1c5cab}
 /* 实时余票徽章与结果区 */
-.lb{display:inline-flex;align-items:center;gap:4px;font-size:10.8px;padding:1.5px 8px;border-radius:999px;
+.lb{display:inline-flex;align-items:center;gap:4px;font-size:var(--fs-11);padding:1.5px 8px;border-radius:999px;
   background:rgba(78,142,233,.14);border:1px solid rgba(78,142,233,.4);color:#c9dcff}
 .lb b{font-weight:700}
 .lb.reg{background:var(--panel2);border-color:var(--hair);color:var(--ink3)}
-html[data-theme="light"] .lb{background:rgba(42,120,214,.1);border-color:rgba(42,120,214,.4);color:#1c5cab}
 #liveout{padding-top:8px}
-#liveout .ph{color:var(--ink3);font-size:12px;padding:8px 4px;line-height:1.8}
-#liveout .pg{font-size:12px;color:var(--ink2);padding:9px 12px;border:1px solid var(--line);
+#liveout .ph{color:var(--ink3);font-size:var(--fs-12);padding:8px 4px;line-height:1.8}
+#liveout .pg{font-size:var(--fs-12);color:var(--ink2);padding:9px 12px;border:1px solid var(--line);
   border-radius:var(--r-md);background:var(--panel2);line-height:1.8}
 #liveout .pg .cur{color:var(--ink);font-weight:700}
 #liveout .err{margin:6px 0;padding:10px 13px;border:1px solid var(--p666);border-radius:var(--r-md);
-  color:var(--p666);font-size:12.5px;white-space:pre-wrap;line-height:1.8}
+  color:var(--p666);font-size:var(--fs-13);white-space:pre-wrap;line-height:1.8}
 #liveout .sum{margin:10px 0 6px;padding:9px 13px;border:1px solid var(--line);border-radius:var(--r-md);
-  background:var(--panel2);font-size:12.5px;color:var(--ink2);line-height:1.9}
-#liveout .sum b{color:var(--ink);font-size:14.5px;font-weight:700}
-#liveout table,#arcdetail table{width:100%;border-collapse:collapse;font-size:11.8px;margin:2px 0 12px}
+  background:var(--panel2);font-size:var(--fs-13);color:var(--ink2);line-height:1.9}
+#liveout .sum b{color:var(--ink);font-size:var(--fs-15);font-weight:700}
+#liveout table,#arcdetail table{width:100%;border-collapse:collapse;font-size:var(--fs-12);margin:2px 0 12px}
 #liveout th,#arcdetail th{color:var(--ink3);font-weight:400;text-align:left;padding:4px 6px;border-bottom:1px solid var(--hair)}
 #liveout td,#arcdetail td{padding:4.5px 6px;border-bottom:1px solid var(--hair);color:var(--ink2);
   font-variant-numeric:tabular-nums}
 #liveout td.no,#arcdetail td.no{color:var(--ink);font-weight:700}
-#liveout td.seats,#arcdetail td.seats{color:var(--ink);font-weight:700;font-size:12.5px}
+#liveout td.seats,#arcdetail td.seats{color:var(--ink);font-weight:700;font-size:var(--fs-13)}
 #arcdetail{padding:2px 0 8px;border-bottom:1px solid var(--hair);margin-bottom:6px}
 #arcdetail:empty{display:none}
-#arcdetail .hd{display:flex;align-items:baseline;gap:8px;padding:8px 2px 4px;font-size:13px;color:#9cc4ff;
+#arcdetail .hd{display:flex;align-items:baseline;gap:8px;padding:8px 2px 4px;font-size:var(--fs-13);color:#9cc4ff;
   font-weight:700;letter-spacing:1px}
-#arcdetail .hd .x{margin-left:auto;font-size:11px;color:var(--ink3);cursor:pointer;font-weight:400}
+#arcdetail .hd .x{margin-left:auto;font-size:var(--fs-11);color:var(--ink3);cursor:pointer;font-weight:400}
 #arcdetail .hd .x:hover{color:var(--p666)}
-html[data-theme="light"] #arcdetail .hd{color:#1c5cab}
 *{box-sizing:border-box;margin:0;padding:0}
 html,body{height:100%}
 body{
   background:var(--bg); color:var(--ink);
-  font:14px/1.6 "FFL Serif","Songti SC","STSong","SimSun","Noto Serif CJK SC","Source Han Serif SC",serif;
-  letter-spacing:.2px;
+  font:var(--fs-13)/1.6 var(--font);
   overflow:hidden; -webkit-font-smoothing:antialiased;
 }
 button{font:inherit;color:inherit}
+/* 图标：内联 SVG 统一线重（24 视图框 / 1.75 描边 / currentColor），尺寸只用 4 档 */
+.ic{width:var(--ic-md);height:var(--ic-md);flex:none;display:inline-block;vertical-align:middle;
+  fill:none;stroke:currentColor;stroke-width:1.75;stroke-linecap:round;stroke-linejoin:round}
+.ic.sm{width:var(--ic-sm);height:var(--ic-sm)}
+.ic.lg{width:var(--ic-lg);height:var(--ic-lg)}
+.ic.xl{width:var(--ic-xl);height:var(--ic-xl);stroke-width:1.5}
+.ic.solid{fill:currentColor;stroke:none}
+.ic.up{transform:rotate(180deg)}
+.ic.right{transform:rotate(-90deg)}
+.grp .ic{align-self:center}
+#logo .ic{color:#fff}
+#livecancel .ic{vertical-align:-3px;margin-right:5px}
 :focus-visible{outline:2px solid var(--ac);outline-offset:2px;border-radius:6px}
 
 /* ── 深空背景 ── */
@@ -672,19 +371,18 @@ button{font:inherit;color:inherit}
   gap:14px;padding:0 16px;background:var(--gradtop);
   pointer-events:none}
 #topbar>*{pointer-events:auto}
-#logo{width:34px;height:34px;border-radius:10px;flex:none;display:grid;place-items:center;font-size:17px;
+#logo{width:34px;height:34px;border-radius:10px;flex:none;display:grid;place-items:center;
+  --ic-md:20px;
   background:linear-gradient(135deg,#3b74e0,#8f7bff);box-shadow:0 4px 18px rgba(78,142,233,.35),inset 0 1px 0 rgba(255,255,255,.25)}
-#title h1{font-size:17.5px;font-weight:700;letter-spacing:5px;line-height:1.2;
+#title h1{font-size:var(--fs-18);font-weight:700;letter-spacing:5px;line-height:1.2;
   background:linear-gradient(90deg,#9cc4ff,#c4b2ff 55%,#f0b6c8);-webkit-background-clip:text;background-clip:text;color:transparent}
-#title .sub{font-size:11px;color:var(--ink3);margin-top:1px;display:flex;gap:8px;align-items:center;flex-wrap:wrap}
+#title .sub{font-size:var(--fs-12);color:var(--ink3);margin-top:1px;display:flex;gap:8px;align-items:center;flex-wrap:wrap}
 #title .sub b{color:var(--ink2);font-weight:600}
-.bo{font-size:10.5px;color:#d8a24a;background:rgba(165,106,0,.18);border:1px solid rgba(165,106,0,.4);
-  padding:1px 8px;border-radius:999px;white-space:nowrap}
 #kpi{margin-left:auto;display:flex;gap:8px}
 .ktile{background:var(--panel);backdrop-filter:blur(14px);border:1px solid var(--line);border-radius:var(--r-md);
   padding:6px 14px;text-align:center;min-width:86px}
-.ktile .kl{font-size:10.5px;color:var(--ink3);letter-spacing:1px}
-.ktile .kv{font-size:18px;font-weight:700;line-height:1.25;letter-spacing:.5px}
+.ktile .kl{font-size:var(--fs-11);color:var(--ink3);letter-spacing:1px}
+.ktile .kv{font-size:var(--fs-18);font-weight:700;line-height:1.25;letter-spacing:.5px}
 
 /* ── 左侧悬浮面板 ── */
 #panel{position:absolute;left:14px;top:70px;bottom:14px;width:392px;z-index:15;display:flex;flex-direction:column;
@@ -698,53 +396,53 @@ body.panel-open #backdrop{display:block}
 
 /* 面板：搜索区 */
 #ctrlbar{display:flex;align-items:center;gap:10px;padding:7px 12px;border-bottom:1px solid var(--hair)}
-#ctrltog{background:none;border:none;color:var(--ink2);font-size:12.5px;cursor:pointer;
-  display:flex;align-items:center;gap:6px;padding:2px 0}
+#ctrltog{background:none;border:none;color:var(--ink2);font-size:var(--fs-13);cursor:pointer;
+  display:flex;align-items:center;gap:6px;padding:0 6px 0 0;min-height:25px}
 #ctrltog:hover{color:var(--ink)}
-#ctrltog i{font-style:normal;display:inline-block;transition:transform .25s}
-body.ctrl-off #ctrltog i{transform:rotate(-90deg)}
-#ctrlsum{font-size:11px;color:var(--ink3)}
+#ctrltog .ic{transition:transform .25s}
+body.ctrl-off #ctrltog .ic{transform:rotate(-90deg)}
+#ctrlsum{font-size:var(--fs-11);color:var(--ink3)}
 body.ctrl-off #ctrl{display:none}
-#ctrl{padding:14px 14px 12px;display:flex;flex-direction:column;gap:10px;border-bottom:1px solid var(--hair);
-  max-height:52vh;overflow-y:auto;scrollbar-width:thin}
 .row{display:flex;gap:8px;align-items:stretch}
 .fld{position:relative;flex:1;min-width:0}
-.fld label{position:absolute;left:11px;top:-8px;font-size:10px;color:var(--ink3);background:var(--pop);
+.fld label{position:absolute;left:11px;top:-8px;font-size:var(--fs-11);color:var(--ink3);background:var(--pop);
   padding:0 6px;border-radius:5px;z-index:2;letter-spacing:.5px}
 .fld input{width:100%;background:var(--panel2);border:1px solid var(--line);border-radius:11px;
-  color:var(--ink);padding:9px 11px;font-size:14px;outline:none;transition:border-color .15s, box-shadow .15s}
+  color:var(--ink);padding:9px 11px;font-size:var(--fs-13);outline:none;transition:border-color .15s, box-shadow .15s}
 .fld input::placeholder{color:var(--ink3)}
 .fld input:focus{border-color:var(--ac);box-shadow:0 0 0 3px rgba(78,142,233,.18)}
 .fld.shake input{animation:shake .35s}
 @keyframes shake{25%{transform:translateX(-4px)}50%{transform:translateX(4px)}75%{transform:translateX(-2px)}}
 #swap{background:var(--panel2);border:1px solid var(--line);color:var(--ink2);border-radius:11px;
-  width:38px;flex:none;cursor:pointer;font-size:16px;transition:.18s;align-self:center;height:38px}
+  width:38px;flex:none;cursor:pointer;transition:.18s;align-self:center;height:38px;
+  display:grid;place-items:center}
 #swap:hover{color:var(--ink);border-color:var(--ac);box-shadow:0 0 0 3px rgba(78,142,233,.15)}
 #swap.spin{transform:rotate(180deg)}
-#swap i{display:block;font-style:normal;transition:transform .3s}
+#swap .ic{transition:transform .3s}
 .sugg{position:fixed;left:0;top:0;width:0;min-width:230px;max-width:calc(100vw - 16px);background:var(--pop);backdrop-filter:blur(16px);
   border:1px solid var(--line);border-radius:var(--r-md);overflow:auto;display:none;z-index:40;
   box-shadow:0 14px 40px rgba(3,8,24,.6);max-height:262px;
   -webkit-overflow-scrolling:touch;overscroll-behavior:contain}
-.sugg .sg{padding:10px 12px;cursor:pointer;font-size:13.5px;display:flex;align-items:center;gap:8px}
+.sugg .sg{padding:10px 12px;cursor:pointer;font-size:var(--fs-13);display:flex;align-items:center;gap:8px}
 .sugg .sg:hover,.sugg .sg.on{background:rgba(78,142,233,.16)}
-.sugg .tag{font-size:10px;padding:1px 6px;border-radius:5px;flex:none;letter-spacing:1px}
+.sugg .tag{font-size:var(--fs-11);padding:1px 6px;border-radius:5px;flex:none;letter-spacing:1px}
 .sugg .tag.p{color:#9cc4ff;background:rgba(78,142,233,.16);border:1px solid rgba(78,142,233,.35)}
 .sugg .tag.c{color:#9fe6cf;background:rgba(13,148,136,.16);border:1px solid rgba(13,148,136,.4)}
-.sugg .k{color:var(--ink3);font-size:11px;margin-left:auto}
+.sugg .k{color:var(--ink3);font-size:var(--fs-11);margin-left:auto}
 /* 产品 chips */
 .chips{display:flex;gap:7px;flex-wrap:wrap}
 .chip{display:inline-flex;align-items:center;gap:6px;background:var(--panel2);border:1px solid var(--line);
-  border-radius:999px;padding:4.5px 12px;font-size:12.5px;cursor:pointer;user-select:none;color:var(--ink2);transition:.15s}
+  border-radius:999px;padding:4.5px 12px;font-size:var(--fs-13);cursor:pointer;user-select:none;color:var(--ink2);transition:.15s}
 .chip .dot{width:9px;height:9px;border-radius:50%;box-shadow:0 0 6px currentColor}
 .chip.on{color:var(--ink);background:rgba(78,142,233,.14)}
 .chip:hover{border-color:rgba(148,170,255,.3)}
 /* 行控件 */
-.orow{display:flex;align-items:center;gap:8px;flex-wrap:wrap;font-size:12.5px;color:var(--ink2)}
+.orow{display:flex;align-items:center;gap:8px;flex-wrap:wrap;font-size:var(--fs-13);color:var(--ink2)}
 .tog{display:inline-flex;align-items:center;gap:7px;cursor:pointer;user-select:none}
 .tog input[type=date]{color-scheme:dark;color-scheme:dark;background:var(--panel2);border:1px solid var(--line);border-radius:8px;color:var(--ink);min-width:0;
-  padding:4px 8px;font-size:12px;outline:none}
+  padding:4px 8px;font-size:var(--fs-13);outline:none}
 .tog input[type=date]:focus{border-color:var(--ac)}
+html:not(.mob) .tog.dates>.ic{display:none}   /* 桌面/平板日期框自带原生日历图标，不重复 */
 .sw{position:relative;width:34px;height:19px;flex:none}
 .sw input{position:absolute;opacity:0;inset:0;cursor:pointer;margin:0}
 .sw i{position:absolute;inset:0;border-radius:999px;background:var(--track);transition:.2s;border:1px solid var(--line)}
@@ -754,33 +452,34 @@ body.ctrl-off #ctrl{display:none}
 .sw input:checked+i::after{transform:translateX(15px);background:#fff}
 .qd{display:flex;gap:6px;flex-wrap:wrap}
 .qd button{background:var(--panel2);border:1px solid var(--line);color:var(--ink2);border-radius:999px;
-  padding:3px 11px;font-size:11.5px;cursor:pointer;transition:.15s}
+  padding:3px 11px;font-size:var(--fs-12);cursor:pointer;transition:.15s}
 .qd button:hover{color:var(--ink);border-color:var(--ac)}
 .qd button.on{color:#fff;background:rgba(78,142,233,.3);border-color:var(--ac)}
-.linkbtn{background:rgba(78,142,233,.14);border:1px solid rgba(78,142,233,.4);color:#9cc4ff;
-  border-radius:999px;padding:6px 16px;font-size:12px;cursor:pointer;transition:.15s;margin-top:4px}
+.linkbtn{display:inline-flex;align-items:center;gap:6px;background:rgba(78,142,233,.14);border:1px solid rgba(78,142,233,.4);color:#9cc4ff;
+  border-radius:999px;padding:6px 16px;font-size:var(--fs-13);cursor:pointer;transition:.15s;margin-top:4px}
 .linkbtn:hover{background:rgba(78,142,233,.26);color:#fff}
 /* 筛选条件栏：可单独移除的标签 + 清空全部 */
 #fbar{display:none;flex-wrap:wrap;gap:6px;align-items:center;padding:9px 14px 2px;
   border-bottom:1px solid var(--hair)}
 .ftag{display:inline-flex;align-items:center;gap:6px;background:rgba(78,142,233,.14);
   border:1px solid rgba(78,142,233,.42);color:#c9dcff;border-radius:999px;padding:3px 7px 3px 11px;
-  font-size:11.5px;cursor:pointer;transition:.15s;user-select:none}
+  font-size:var(--fs-12);cursor:pointer;transition:.15s;user-select:none}
 .ftag i{font-style:normal;width:15px;height:15px;border-radius:50%;background:rgba(255,255,255,.1);
-  display:grid;place-items:center;font-size:9.5px;color:var(--ink2);transition:.15s}
+  display:grid;place-items:center;color:var(--ink2);transition:.15s}
+.ftag i .ic{width:10px;height:10px;stroke-width:2.4}
 .ftag:hover{background:rgba(232,80,88,.16);border-color:var(--p666);color:#ffd9db}
 .ftag:hover i{background:var(--p666);color:#fff}
 .fclear{background:transparent;border:1px dashed var(--line);color:var(--ink3);border-radius:999px;
-  padding:3.5px 12px;font-size:11.5px;cursor:pointer;transition:.15s;margin-left:2px}
+  padding:3.5px 12px;font-size:var(--fs-12);cursor:pointer;transition:.15s;margin-left:2px}
 .fclear:hover{color:#ffd9db;border-color:var(--p666)}
 
 /* 面板：结果列表 */
 #res{flex:1;overflow-y:auto;padding:10px 12px 16px;scrollbar-width:thin;scrollbar-color:var(--scroll) transparent}
 #res::-webkit-scrollbar{width:8px}
 #res::-webkit-scrollbar-thumb{background:var(--scroll);border-radius:4px}
-#empty{padding:28px 18px;text-align:center;color:var(--ink3);font-size:12.5px;line-height:2}
-#empty .big{font-size:34px;opacity:.6;display:block;margin-bottom:4px}
-.grp{position:sticky;top:-10px;z-index:3;margin:8px -4px 4px;padding:6px 8px;font-size:13px;color:#9cc4ff;
+#empty{padding:28px 18px;text-align:center;color:var(--ink3);font-size:var(--fs-13);line-height:2}
+#empty .big{display:inline-flex;color:var(--ink3);margin-bottom:6px}
+.grp{position:sticky;top:-10px;z-index:3;margin:8px -4px 4px;padding:6px 8px;font-size:var(--fs-13);color:#9cc4ff;
   font-weight:700;letter-spacing:1px;display:flex;align-items:baseline;gap:7px;cursor:pointer;user-select:none;
   background:var(--gradgrp)}
 .grp .arrow{display:inline-block;width:0;height:0;align-self:center;margin-right:1px;
@@ -789,34 +488,34 @@ body.ctrl-off #ctrl{display:none}
 .grpwrap.closed .grp .arrow{transform:rotate(0)}
 .grpwrap.closed .grpb{display:none}
 .grp:hover{filter:brightness(1.25)}
-.grp .cnt{font-weight:400;color:var(--ink3);font-size:11px}
+.grp .cnt{font-weight:400;color:var(--ink3);font-size:var(--fs-11)}
 .it{padding:8px 10px;border-radius:var(--r-sm);cursor:pointer;display:flex;flex-wrap:wrap;gap:3px 10px;
   align-items:baseline;transition:background .12s;border:1px solid transparent}
 .it:hover{background:rgba(78,142,233,.09);border-color:rgba(78,142,233,.22)}
-.it .no{font-weight:700;color:#d5e2ff;min-width:66px;font-size:13.5px}
-.it .al{color:var(--ink3);font-size:11px;font-weight:400;margin-left:5px}
-.it .tm{color:var(--ink2);font-size:12.5px;font-variant-numeric:tabular-nums}
-.it .rt{font-size:12px;color:#8fa3d6}
+.it .no{font-weight:700;color:#d5e2ff;min-width:66px;font-size:var(--fs-13)}
+.it .al{color:var(--ink3);font-size:var(--fs-11);font-weight:400;margin-left:5px}
+.it .tm{color:var(--ink2);font-size:var(--fs-13);font-variant-numeric:tabular-nums}
+.it .rt{font-size:var(--fs-12);color:#8fa3d6}
 .it .rt i{font-style:normal;color:var(--ink3)}
 .it .tags{display:flex;gap:5px;flex-wrap:wrap}
-.pd{display:inline-flex;align-items:center;gap:5px;font-size:11px;padding:1.5px 8px;border-radius:999px;
+.pd{display:inline-flex;align-items:center;gap:5px;font-size:var(--fs-11);padding:1.5px 8px;border-radius:999px;
   background:rgba(255,255,255,.045);border:1px solid var(--hair);color:var(--ink2)}
 .pd .dot{width:7px;height:7px;border-radius:50%}
-.wd{font-size:11px;padding:1.5px 8px;border-radius:999px;background:rgba(255,255,255,.045);
+.wd{font-size:var(--fs-11);padding:1.5px 8px;border-radius:999px;background:rgba(255,255,255,.045);
   border:1px solid var(--hair);color:var(--ink3)}
-.it .rr{width:100%;font-size:10.8px;color:#66719b;font-variant-numeric:tabular-nums}
+.it .rr{width:100%;font-size:var(--fs-11);color:#66719b;font-variant-numeric:tabular-nums}
 
 /* 面板：统计条 */
 #stat{border-top:1px solid var(--hair);padding:10px 14px 12px}
-#stat .sr{font-size:12px;color:var(--ink2)}
+#stat .sr{font-size:var(--fs-12);color:var(--ink2)}
 #stat .sr b{color:var(--ink);font-weight:700}
-.bt{font-size:11px;color:var(--ink3);margin:8px 0 5px;letter-spacing:1px}
+.bt{font-size:var(--fs-11);color:var(--ink3);margin:8px 0 5px;letter-spacing:1px}
 .brow{display:flex;align-items:center;gap:8px;margin:4px 0}
-.brow .bl{width:108px;flex:none;font-size:11.5px;color:var(--ink2);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.brow .bl{width:108px;flex:none;font-size:var(--fs-12);color:var(--ink2);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .brow .btrack{flex:1;height:10px;background:var(--track);border-radius:0 4px 4px 0;overflow:hidden;position:relative}
 .brow .btrack i{display:block;height:100%;background:var(--bar);border-radius:0 4px 4px 0;
   transition:width .5s cubic-bezier(.4,0,.2,1)}
-.brow .bv{width:30px;flex:none;text-align:right;font-size:11.5px;color:var(--ink2);font-variant-numeric:tabular-nums}
+.brow .bv{width:30px;flex:none;text-align:right;font-size:var(--fs-12);color:var(--ink2);font-variant-numeric:tabular-nums}
 
 /* ── 地图 ── */
 #mapwrap{position:fixed;inset:0 0 0 406px;z-index:1;user-select:none;-webkit-user-select:none}
@@ -841,51 +540,57 @@ svg#map.drag{cursor:grabbing}
   animation:pulse 2.2s ease-out infinite;pointer-events:none}
 @keyframes pulse{0%{transform:scale(1);opacity:.65}75%{transform:scale(3.2);opacity:0}100%{opacity:0}}
 .apl{fill:var(--apl);font-size:10px;font-weight:400;letter-spacing:.6px;
-  font-family:"FFL Serif","Songti SC","STSong","SimSun","Noto Serif CJK SC",serif;
+  font-family:var(--font);
   paint-order:stroke;stroke:var(--aplring);stroke-width:1.7px;pointer-events:none}
 .plane{fill:#fff;opacity:.95;filter:drop-shadow(0 0 4px rgba(255,255,255,.6))}
 
 /* 工具栏 */
 #tools{position:absolute;right:14px;top:70px;z-index:16;display:flex;flex-direction:column;gap:8px}
 #tools button{width:40px;height:40px;border-radius:12px;background:var(--panel);backdrop-filter:blur(14px);
-  border:1px solid var(--line);color:var(--ink2);cursor:pointer;font-size:16px;display:grid;place-items:center;
+  border:1px solid var(--line);color:var(--ink2);cursor:pointer;display:grid;place-items:center;
   transition:.15s;box-shadow:0 6px 20px rgba(3,8,24,.4)}
 #tools button:hover{color:var(--ink);border-color:var(--ac)}
+@media (pointer:coarse){
+  #tools button,#swap{width:44px;height:44px}
+}
 
 /* 图例 */
 #legend{position:absolute;right:14px;bottom:14px;z-index:16;background:var(--pop);backdrop-filter:blur(14px);
-  border:1px solid var(--line);border-radius:var(--r-md);padding:11px 14px;font-size:11.5px;color:var(--ink2);
+  border:1px solid var(--line);border-radius:var(--r-md);padding:11px 14px;font-size:var(--fs-12);color:var(--ink2);
   box-shadow:0 8px 26px rgba(3,8,24,.45)}
-#legend .lt{font-size:10.5px;color:var(--ink3);letter-spacing:1px;margin-bottom:5px}
+#legend .lt{font-size:var(--fs-11);color:var(--ink3);letter-spacing:1px;margin-bottom:5px}
 #legend .l{display:flex;align-items:center;gap:7px;margin:3px 0}
 #legend .d{width:15px;height:3px;border-radius:2px}
 #legend .sep{height:1px;background:var(--hair);margin:7px 0}
 #legend .pr{display:flex;align-items:center;gap:4px}
 #legend .pr i{width:13px;height:9px;border-radius:2px;display:inline-block}
-#legend .note{color:var(--ink3);font-size:10.5px;margin-top:5px}
-#credit{position:absolute;left:16px;bottom:12px;z-index:5;color:var(--ink3);font-size:10.5px;pointer-events:none}
-#zoomtip{position:absolute;left:50%;transform:translateX(-50%);bottom:16px;color:var(--ink2);font-size:11.5px;
+#legend .note{color:var(--ink3);font-size:var(--fs-11);margin-top:5px}
+#credit{position:absolute;left:16px;bottom:12px;z-index:5;color:var(--ink3);font-size:var(--fs-11);pointer-events:none}
+#zoomtip{position:absolute;left:50%;transform:translateX(-50%);bottom:16px;color:var(--ink2);font-size:var(--fs-12);
   background:var(--pop);border:1px solid var(--line);padding:6px 16px;border-radius:999px;z-index:16;
   backdrop-filter:blur(10px);transition:opacity .5s;white-space:nowrap}
 #zoomtip.off{opacity:0;pointer-events:none}
 
 /* 提示浮层 */
 #tip{position:fixed;background:var(--pop);backdrop-filter:blur(12px);border:1px solid var(--line);
-  border-radius:var(--r-md);padding:9px 13px;font-size:12.5px;pointer-events:none;display:none;z-index:60;
+  border-radius:var(--r-md);padding:9px 13px;font-size:var(--fs-13);pointer-events:none;display:none;z-index:60;
   box-shadow:0 14px 40px rgba(3,8,24,.6);max-width:360px}
-#tip .t{font-weight:700;margin-bottom:3px;font-size:13px}
+#tip .t{font-weight:700;margin-bottom:3px;font-size:var(--fs-13)}
 #tip .s{color:var(--ink2)}
 #tip .m{margin-top:3px}
 #menu{position:fixed;background:var(--pop);border:1px solid var(--line);border-radius:var(--r-md);
   overflow:hidden;display:none;z-index:60;box-shadow:0 14px 40px rgba(3,8,24,.6);min-width:168px}
-#menu div{padding:9px 15px;cursor:pointer;font-size:13px}
+#menu div{padding:9px 15px;cursor:pointer;font-size:var(--fs-13);display:flex;align-items:center;gap:9px}
 #menu div:hover{background:rgba(78,142,233,.16)}
-#thememenu{position:fixed;background:var(--pop);backdrop-filter:blur(14px);border:1px solid var(--line);
-  border-radius:var(--r-md);display:none;z-index:60;box-shadow:0 14px 40px rgba(3,8,24,.6);min-width:158px;overflow:hidden}
-#thememenu div{padding:9px 15px;cursor:pointer;font-size:12.5px;color:var(--ink2)}
-#thememenu div:hover{background:rgba(78,142,233,.16);color:var(--ink)}
+#aboutpop{position:fixed;z-index:60;width:min(340px,calc(100vw - 24px));background:var(--pop);backdrop-filter:blur(14px);
+  border:1px solid var(--line);border-radius:var(--r-md);padding:10px 14px;font-size:var(--fs-12);line-height:1.7;
+  color:var(--ink2);box-shadow:0 14px 40px rgba(3,8,24,.6)}
+#aboutpop[hidden]{display:none}
+#aboutpop .ar{display:grid;grid-template-columns:4.5em 1fr;gap:10px;padding:4px 0}
+#aboutpop .ar b{color:var(--ink3);font-weight:400}
 #toast{position:fixed;left:50%;bottom:58px;transform:translate(-50%,16px);background:var(--pop);
-  border:1px solid var(--line);border-radius:999px;padding:8px 20px;font-size:13px;z-index:70;opacity:0;
+  border:1px solid var(--line);border-radius:999px;padding:8px 18px;font-size:var(--fs-13);z-index:70;opacity:0;
+  display:flex;align-items:center;gap:8px;width:max-content;max-width:calc(100vw - 24px);
   pointer-events:none;transition:.28s;box-shadow:0 10px 30px rgba(3,8,24,.5)}
 #toast.on{opacity:1;transform:translate(-50%,0)}
 
@@ -896,8 +601,8 @@ svg#map.drag{cursor:grabbing}
 .spin{width:44px;height:44px;margin:0 auto 16px;border-radius:50%;border:3px solid var(--spintrack);
   border-top-color:var(--ac);animation:rot 1s linear infinite}
 @keyframes rot{to{transform:rotate(360deg)}}
-#boot .t1{font-size:15px;color:var(--ink2);letter-spacing:2px}
-#boot .t2{font-size:11px;color:var(--ink3);margin-top:6px}
+#boot .t1{font-size:var(--fs-15);color:var(--ink2);letter-spacing:2px}
+#boot .t2{font-size:var(--fs-11);color:var(--ink3);margin-top:6px}
 
 /* 响应式 */
 @media (max-width:900px){
@@ -909,11 +614,11 @@ svg#map.drag{cursor:grabbing}
 html.mob #kpi{display:none}
 /* 顶栏压缩为单行 */
 html.mob #topbar{height:calc(56px + env(safe-area-inset-top));padding:env(safe-area-inset-top) 10px 0;gap:8px}
-html.mob #logo{width:28px;height:28px;border-radius:8px;font-size:14px}
+html.mob #logo{width:28px;height:28px;border-radius:8px;--ic-md:18px}
 html.mob #title{min-width:0;flex:1}
-html.mob #title h1{font-size:15px;letter-spacing:2px}
-html.mob #title .sub{font-size:10px;line-height:1.35;max-width:calc(100vw - 92px);
-  display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden}
+html.mob #title h1{font-size:var(--fs-15);letter-spacing:2px}
+html.mob #title .sub{font-size:var(--fs-11);line-height:1.4;display:block;white-space:nowrap;
+  overflow:hidden;text-overflow:ellipsis}
 /* 面板 = 底部抽屉（全宽贴底，含安全区） */
 html.mob #panel{left:0;right:0;top:auto;bottom:0;width:auto;max-height:70vh;min-height:240px;
   transform:translateY(115%);border-radius:16px 16px 0 0;border-bottom:none;overflow:hidden;
@@ -922,49 +627,47 @@ body.panel-open #panel{transform:translateY(0)}
 body.collapsed #panel{transform:translateY(115%)}
 /* 抽屉内部分区滚动：控制区收缩给结果区让位，避免"框看不到" */
 html.mob #ctrlbar{flex:none;min-height:46px;padding:0 12px;cursor:pointer;user-select:none}
-html.mob #ctrltog{flex:1;min-width:0;justify-content:flex-start;gap:9px;min-height:46px;padding:0;font-size:14.5px;color:var(--ink)}
-html.mob #ctrltog i{font-size:16px;width:16px;text-align:center;color:var(--ac);font-weight:700}
-html.mob body.ctrl-off #ctrltog i{transform:none}   /* 文本已是 ▸，不再旋转 */
-html.mob #ctrlsum{margin-left:auto;font-size:11.5px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;min-width:0}
+html.mob #ctrltog{flex:1;min-width:0;justify-content:flex-start;gap:9px;min-height:46px;padding:0;font-size:var(--fs-15);color:var(--ink)}
+html.mob #ctrltog .ic{width:18px;height:18px;color:var(--ac)}
+html.mob #ctrlsum{margin-left:auto;font-size:var(--fs-12);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;min-width:0}
 html.mob #ctrl{flex:none;max-height:min(34vh,260px);overflow-y:auto;overflow-x:hidden;min-height:0;scrollbar-width:thin;
   -webkit-overflow-scrolling:touch}
 html.mob #ctrl{padding:10px 12px 10px;gap:9px}
 html.mob #fbar{flex:none}
-/* 主 CTA 行固定在控制区底部，滚动时「查实时余票」始终可点 */
+/* 主 CTA 行固定在控制区底部，滚动时「查余票」始终可点 */
 html.mob #ctrl #liverow{position:sticky;bottom:-10px;background:var(--pop);margin:0 -12px -10px;
   padding:8px 12px 10px;border-top:1px solid var(--hair);z-index:2;backdrop-filter:blur(12px)}
 html.mob #res{flex:1 1 auto;min-height:150px;overflow-y:auto}
 html.mob #stat{flex:none}
 html.mob .tog input[type=date]{min-width:0;width:auto;max-width:38vw;
   -webkit-appearance:none;appearance:none}
-html.mob .orow{flex-wrap:wrap}
-html.mob #liveout table,html.mob #arcdetail table{display:block;overflow-x:auto;white-space:nowrap}
-html.mob .it{font-size:12.5px}
+html.mob .orow{flex-wrap:wrap;row-gap:8px}
+html.mob .it{font-size:var(--fs-13)}
 html.mob .it+.it{border-top:1px solid var(--hair)}
-html.mob #sheetbar{display:flex;align-items:center;gap:6px;padding:8px 12px 2px;touch-action:none;flex:none}
+html.mob #sheetbar{display:flex;align-items:center;gap:6px;padding:4px 12px 2px;touch-action:none;flex:none}
 html.mob #sheetbar>i{flex:1;height:4px;border-radius:2px;background:var(--line);max-width:76px;margin:0 auto}
-html.mob #sheetbar button{width:38px;height:38px;border:none;background:transparent;color:var(--ink3);
-  font-size:17px;cursor:pointer;flex:none}
-html.mob #sheetbar button i{font-style:normal;display:inline-block;line-height:1}
+html.mob #sheetbar button{width:44px;height:44px;margin:0 -8px;border:none;background:transparent;color:var(--ink3);
+  cursor:pointer;flex:none;display:grid;place-items:center}
 /* 抽屉收起时的悬浮入口（左下角，与右侧工具列对称） */
 html.mob #fabbar{display:flex;position:absolute;left:12px;bottom:calc(14px + env(safe-area-inset-bottom));
   z-index:16;align-items:center;gap:8px;background:var(--panel);backdrop-filter:blur(14px);
-  border:1px solid var(--line);border-radius:999px;padding:11px 18px;color:var(--ink2);font-size:13px;
+  border:1px solid var(--line);border-radius:999px;padding:11px 18px;color:var(--ink2);font-size:var(--fs-13);
   cursor:pointer;box-shadow:0 6px 20px rgba(3,8,24,.4);transition:opacity .25s}
 body.panel-open #fabbar{opacity:0;pointer-events:none}
 /* 搜索纵向排列：出发 / ⇅ / 到达 */
 html.mob #ctrl .row:first-of-type{position:relative;flex-direction:column;gap:10px}
-html.mob #ctrl .row:first-of-type .fld input{padding-right:46px}
+html.mob #ctrl .row:first-of-type .fld input{padding-right:56px}
 html.mob #ctrl .row:first-of-type .fld{width:100%}
-html.mob #swap{position:absolute;right:10px;top:50%;transform:translateY(-50%);width:38px;height:38px;border-radius:50%;flex:none;padding:0;z-index:3}
-html.mob #swap i{display:inline-block}
+html.mob #swap{position:absolute;right:8px;top:50%;transform:translateY(-50%);width:44px;height:44px;border-radius:50%;flex:none;padding:0;z-index:3}
 /* 输入 16px 防 iOS 聚焦缩放；日期行可收缩——min-content 一旦超屏（≤360px 机型），
    布局视口会被撑爆、整页错位缩放 */
-html.mob .fld input,html.mob .tog input[type=date]{color-scheme:dark;color-scheme:dark;font-size:16px}
+/* 深色主题下手机日期框强制暗色配色方案（浅色主题继承 color-scheme:light） */
+html.mob:not([data-theme="light"]) .tog input[type=date]{color-scheme:dark}
+html.mob .fld input,html.mob .tog input[type=date]{font-size:16px}
 /* 手机端文本框与日期框统一 42px：触控目标够大，两行视觉等高 */
 html.mob .fld input{height:42px;min-height:42px;padding-top:0;padding-bottom:0}
 html.mob .tog.dates{flex:1 1 100%;min-width:0;align-items:center}
-html.mob .tog.dates input[type=date]{color-scheme:dark;color-scheme:dark;flex:1 1 0;min-width:0;
+html.mob .tog.dates input[type=date]{flex:1 1 0;min-width:0;
   -webkit-appearance:none;appearance:none;
   height:42px;min-height:42px;padding:0 12px;border-radius:11px;font-size:16px;
   display:flex;align-items:center;line-height:normal}
@@ -972,15 +675,14 @@ html.mob .tog.dates input[type=date]{color-scheme:dark;color-scheme:dark;flex:1 
 html.mob .tog.dates input[type=date]::-webkit-date-and-time-value{text-align:left}
 html.mob .tog.dates input[type=date]::-webkit-calendar-picker-indicator{
   display:none;-webkit-appearance:none}   /* 窄屏下图标压字；Android 点框即弹选择器 */
-html.mob .orow{row-gap:8px}
 html.mob .qd{flex:0 1 auto;gap:5px}
-html.mob .qd button{padding:6px 14px;font-size:12.5px}
+html.mob .qd button{padding:6px 14px;font-size:var(--fs-13)}
 html.mob .chips{gap:6px}
 html.mob .chip{padding:5px 11px}
 /* 工具按钮紧凑化（右下纵列，抽屉打开时淡出） */
 html.mob #tools{top:auto;right:10px;bottom:calc(14px + env(safe-area-inset-bottom));gap:7px;transition:opacity .25s}
 body.panel-open #tools{opacity:0;pointer-events:none}
-html.mob #tools button{width:36px;height:36px;font-size:14px}
+html.mob #tools button{width:44px;height:44px}
 html.mob #tools #collapse{display:none}   /* 与左下悬浮入口重复 */
 /* 结果滚动 + 实时/航线明细表格横向滚动 */
 html.mob #res{-webkit-overflow-scrolling:touch;padding:8px 10px 14px}
@@ -989,29 +691,52 @@ html.mob #res{-webkit-overflow-scrolling:touch;padding:8px 10px 14px}
 html.mob body.ctrl-off #panel{max-height:none;height:calc(100vh - 56px - env(safe-area-inset-top));height:calc(100dvh - 56px - env(safe-area-inset-top))}
 html.mob #liveout table,html.mob #arcdetail table{display:block;overflow-x:auto;white-space:nowrap}
 html.mob #stat{padding:6px 12px 8px}
-html.mob #stat .sr{font-size:11.5px}
+html.mob #stat .sr{font-size:var(--fs-12)}
 html.mob #stat .bt,html.mob #stat .brow{display:none}   /* 手机只留命中汇总，省高度给结果 */
-html.mob #toast{bottom:calc(76px + env(safe-area-inset-bottom));max-width:calc(100vw - 24px);font-size:12px}
+html.mob #toast{bottom:calc(76px + env(safe-area-inset-bottom));max-width:calc(100vw - 24px);font-size:var(--fs-13)}
 html.mob #legend,html.mob #zoomtip,html.mob #credit{display:none}
 /* 手机地图图面：总览时隐藏城市文字（10 SVG 单位≈4px 挤成一团），放大后按实际像素反算字号 */
 html.mob svg#map .apl{display:none}
 html.mob svg#map.zoomed .apl{display:block;font-size:var(--aplfs,12px)}
-html.mob #tools #collapse{display:none}
 </style>
 </head>
 <body>
+<!-- 图标表：内联 SVG symbol，全站图标统一 24 视图框 / 同一线重；用 <use href="#i-…"> 引用 -->
+<svg width="0" height="0" style="position:absolute" aria-hidden="true" focusable="false">
+<symbol id="i-plane" viewBox="0 0 24 24"><path d="M3 11.2 21 3.2 14.6 20.8 11.4 13.4z"/><path d="M21 3.2 11.4 13.4"/></symbol>
+<symbol id="i-menu" viewBox="0 0 24 24"><path d="M4 7h16M4 12h16M4 17h16"/></symbol>
+<symbol id="i-sun" viewBox="0 0 24 24"><circle cx="12" cy="12" r="4"/><path d="M12 2.6v2.2M12 19.2v2.2M4.4 4.4l1.6 1.6M18 18l1.6 1.6M2.6 12h2.2M19.2 12h2.2M4.4 19.6 6 18M18 6l1.6-1.6"/></symbol>
+<symbol id="i-moon" viewBox="0 0 24 24"><path d="M20.6 13.8A8.7 8.7 0 1 1 10.2 3.4a6.8 6.8 0 0 0 10.4 10.4z"/></symbol>
+<symbol id="i-plus" viewBox="0 0 24 24"><path d="M12 5.5v13M5.5 12h13"/></symbol>
+<symbol id="i-minus" viewBox="0 0 24 24"><path d="M5.5 12h13"/></symbol>
+<symbol id="i-fit" viewBox="0 0 24 24"><path d="M4 9V6a2 2 0 0 1 2-2h3M15 4h3a2 2 0 0 1 2 2v3M20 15v3a2 2 0 0 1-2 2h-3M9 20H6a2 2 0 0 1-2-2v-3"/></symbol>
+<symbol id="i-close" viewBox="0 0 24 24"><path d="M6.5 6.5l11 11M17.5 6.5l-11 11"/></symbol>
+<symbol id="i-chevron" viewBox="0 0 24 24"><path d="M6.5 9.5l5.5 5.5 5.5-5.5"/></symbol>
+<symbol id="i-swap" viewBox="0 0 24 24"><path d="M8 19.5V5.5M4.5 9 8 5.5 11.5 9M16 4.5v14M12.5 15 16 18.5 19.5 15"/></symbol>
+<symbol id="i-calendar" viewBox="0 0 24 24"><rect x="3.5" y="5" width="17" height="15.5" rx="2.5"/><path d="M3.5 10h17M8 3v4M16 3v4"/></symbol>
+<symbol id="i-pulse" viewBox="0 0 24 24"><path d="M3 12h3.5l2.6-6.5 3.8 13 2.6-6.5H21"/></symbol>
+<symbol id="i-stop" viewBox="0 0 24 24"><rect x="7" y="7" width="10" height="10" rx="1.8"/></symbol>
+<symbol id="i-route" viewBox="0 0 24 24"><circle cx="6" cy="18" r="1.8"/><circle cx="18" cy="6" r="1.8"/><path d="M7.8 18h5.2a3 3 0 0 0 0-6H9a3 3 0 0 1 0-6h7.2"/></symbol>
+<symbol id="i-info" viewBox="0 0 24 24"><circle cx="12" cy="12" r="8.75"/><path d="M12 11v5.5M12 7.6h.01"/></symbol>
+<symbol id="i-pin" viewBox="0 0 24 24"><path d="M12 21c-3.5-3.2-6.5-6.6-6.5-10.5a6.5 6.5 0 0 1 13 0C18.5 14.4 15.5 17.8 12 21z"/><circle cx="12" cy="10.3" r="2.3"/></symbol>
+<symbol id="i-search" viewBox="0 0 24 24"><circle cx="11" cy="11" r="6.5"/><path d="M15.8 15.8 20 20"/></symbol>
+<symbol id="i-arrow-down" viewBox="0 0 24 24"><path d="M12 5v13.5M6.5 13 12 18.5 17.5 13"/></symbol>
+<symbol id="i-check-circle" viewBox="0 0 24 24"><circle cx="12" cy="12" r="8.75"/><path d="M8 12.4l2.8 2.8 5.5-5.5"/></symbol>
+<symbol id="i-x-circle" viewBox="0 0 24 24"><circle cx="12" cy="12" r="8.75"/><path d="M9.2 9.2l5.6 5.6M14.8 9.2l-5.6 5.6"/></symbol>
+<symbol id="i-alert" viewBox="0 0 24 24"><path d="M12 4.2 21 19.4H3z"/><path d="M12 10v4.4M12 17.1h.01"/></symbol>
+<symbol id="i-clock" viewBox="0 0 24 24"><circle cx="12" cy="12" r="8.75"/><path d="M12 7.5V12l3 2"/></symbol>
+</svg>
 <div id="space"></div>
 
 <div id="topbar">
-  <div id="logo">✈</div>
+  <div id="logo"><svg class="ic solid"><use href="#i-plane"/></svg></div>
   <div id="title">
-    <h1>随心航图</h1>
-    <div class="sub">海航随心飞 <b>666 / 2666 / 66666</b> · 长龙 <b>499</b>
-      ｜ 可售窗口 <b id="win"></b> <span id="bobox"></span></div>
+    <h1>随心飞</h1>
+    <div class="sub">海航 <b>666 / 2666 / 66666</b> · 长龙 <b>499</b> ｜ 可售 <b id="win"></b></div>
   </div>
   <div id="kpi">
     <div class="ktile"><div class="kl">航班</div><div class="kv" id="kF" data-n="0">0</div></div>
-    <div class="ktile"><div class="kl">可售段</div><div class="kv" id="kS" data-n="0">0</div></div>
+    <div class="ktile"><div class="kl">可售航段</div><div class="kv" id="kS" data-n="0">0</div></div>
     <div class="ktile"><div class="kl">机场</div><div class="kv" id="kA" data-n="0">0</div></div>
     <div class="ktile"><div class="kl">可售天数</div><div class="kv" id="kD" data-n="0">0</div></div>
   </div>
@@ -1020,45 +745,42 @@ html.mob #tools #collapse{display:none}
 <div id="backdrop"></div>
 
 <div id="panel">
-  <div id="sheetbar"><i></i><button id="sheetclose" aria-label="收起面板">✕</button></div>
-  <div id="ctrlbar"><button id="ctrltog"><i>▾</i> 筛选与查询</button><span id="ctrlsum"></span></div>
+  <div id="sheetbar"><i></i><button id="sheetclose" aria-label="收起面板"><svg class="ic"><use href="#i-close"/></svg></button></div>
+  <div id="ctrlbar"><button id="ctrltog" aria-expanded="true"><svg class="ic sm"><use href="#i-chevron"/></svg>筛选</button><span id="ctrlsum"></span></div>
   <div id="ctrl">
     <div class="row">
-      <div class="fld"><label>出发 · 省 / 市 / 别名 / 拼音</label>
-        <input id="from" autocomplete="off" placeholder="广东 · 潮汕 · banna">
+      <div class="fld"><label for="from">出发地</label>
+        <input id="from" autocomplete="off" placeholder="省份 / 城市 / 拼音">
         <div id="suggF" class="sugg" role="listbox"></div></div>
-      <button id="swap" title="交换出发 / 到达"><i>⇅</i></button>
-      <div class="fld"><label>到达 · 省 / 市 / 别名 / 拼音</label>
-        <input id="to" autocomplete="off" placeholder="云南 · bj">
+      <button id="swap" title="交换出发 / 到达" aria-label="交换出发 / 到达"><svg class="ic"><use href="#i-swap"/></svg></button>
+      <div class="fld"><label for="to">到达地</label>
+        <input id="to" autocomplete="off" placeholder="省份 / 城市 / 拼音">
         <div id="suggT" class="sugg" role="listbox"></div></div>
     </div>
     <div class="chips" id="prods"></div>
     <div class="orow">
-      <label class="tog dates">📅 <input type="date" id="d1" min="__MINDATE__" max="__MAXDATE__"> ~
+      <label class="tog dates"><svg class="ic sm"><use href="#i-calendar"/></svg><input type="date" id="d1" min="__MINDATE__" max="__MAXDATE__"> ~
         <input type="date" id="d2" min="__MINDATE__" max="__MAXDATE__"></label>
       <div class="qd" id="qdates"></div>
       <label class="tog" style="margin-left:auto">只看直飞
         <span class="sw"><input type="checkbox" id="direct"><i></i></span></label>
     </div>
     <div class="orow" id="liverow">
-      <button class="linkbtn" id="live" style="margin-top:0">🛰 查实时余票</button>
-      <label class="tog">存快照
+      <button class="linkbtn" id="live" style="margin-top:0"><svg class="ic sm"><use href="#i-pulse"/></svg>查余票</button>
+      <label class="tog">保存结果
         <span class="sw"><input type="checkbox" id="livesnap"><i></i></span></label>
       <button id="livecancel" style="display:none;background:var(--panel2);border:1px solid var(--line);
-        color:var(--p666);border-radius:999px;padding:3px 12px;font-size:11.5px;cursor:pointer">⏹ 停止</button>
-      <span id="livehint" style="color:var(--ink3);font-size:11px"></span>
+        color:var(--p666);border-radius:999px;padding:3px 12px;font-size:var(--fs-12);cursor:pointer"><svg class="ic sm"><use href="#i-stop"/></svg>停止</button>
+      <span id="livehint" style="color:var(--ink3);font-size:var(--fs-11)"></span>
     </div>
   </div>
   <div id="fbar"></div>
   <div id="res">
     <div id="arcdetail"></div>
     <div id="reslist">
-      <div id="empty"><span class="big">🛫</span>
-        在上方选出发 / 到达（可多个），或直接<br>
-        <b style="color:var(--ink2)">点地图上的省份 / 机场 / 航线</b><br><br>
-        <span style="font-size:11.5px">底表口径：可售 span（经停自动拆段）<br>
-        666 / 2666 已扣除春运黑出日期 · 「查实时余票」需本机 server.py<br>
-        <span style="color:var(--ink3)">底表为社区快照，个别航班可能已被航司调整——以实时查询为准</span></span></div>
+      <div id="empty"><span class="big"><svg class="ic xl"><use href="#i-plane"/></svg></span>
+        选出发地 / 到达地（可多个），或直接<br>
+        <b style="color:var(--ink2)">点地图上的省份 / 机场 / 航线</b></div>
     </div>
     <div id="liveout"></div>
   </div>
@@ -1079,26 +801,27 @@ html.mob #tools #collapse{display:none}
 </div>
 
 <div id="tools">
-  <button id="collapse" title="收起 / 展开面板">☰</button>
-  <button id="theme" title="切换深浅主题">◐</button>
-  <button id="zin" title="放大">＋</button>
-  <button id="zout" title="缩小">－</button>
-  <button id="zhome" title="复位视图">⌂</button>
+  <button id="collapse" title="收起 / 展开面板" aria-label="收起 / 展开面板"><svg class="ic"><use href="#i-menu"/></svg></button>
+  <button id="theme" title="切换到浅色" aria-label="切换到浅色"><svg class="ic"><use href="#i-sun"/></svg></button>
+  <button id="zin" title="放大" aria-label="放大"><svg class="ic"><use href="#i-plus"/></svg></button>
+  <button id="zout" title="缩小" aria-label="缩小"><svg class="ic"><use href="#i-minus"/></svg></button>
+  <button id="zhome" title="复位视图" aria-label="复位视图"><svg class="ic"><use href="#i-fit"/></svg></button>
+  <button id="about" title="关于与数据说明" aria-label="关于与数据说明" aria-haspopup="dialog" aria-expanded="false"><svg class="ic"><use href="#i-info"/></svg></button>
 </div>
 
-<button id="fabbar">☰ 航线控制台</button>
+<button id="fabbar"><svg class="ic"><use href="#i-route"/></svg>航线</button>
 <div id="legend"></div>
-<div id="credit">底表 __GENERATED__ · 数据源 HNA666-flight-map · 页面构建 __BUILD__</div>
+<div id="credit">航线数据 __GENERATED__ · 数据源 HNA666-flight-map · 构建于 __BUILD__</div>
 <div id="zoomtip">滚轮缩放 · 拖动平移 · 点省份 / 机场<b>多选</b>出发到达（再点取消） · 点航线看班次</div>
 
 <div id="tip"></div>
 <div id="menu"></div>
-<div id="thememenu"></div>
+<div id="aboutpop" role="dialog" aria-label="关于与数据说明" hidden></div>
 <div id="toast"></div>
 
 <div id="boot"><div class="bx">
   <div class="spin"></div>
-  <div class="t1">展开航线底表 …</div>
+  <div class="t1">加载航线数据 …</div>
   <div class="t2">全部数据内嵌本页 · 构建 __BUILD__</div>
 </div></div>
 
@@ -1110,7 +833,7 @@ html.mob #tools #collapse{display:none}
 window.addEventListener("error",function(e){
   var b=document.createElement("div");
   b.style.cssText="position:fixed;left:10px;right:10px;bottom:10px;z-index:999;background:#7a1d1d;color:#fff;padding:10px 14px;border-radius:10px;font-size:12px;white-space:pre-wrap;box-shadow:0 8px 24px #0008";
-  b.textContent="⚠ 页面脚本错误："+(e.message||e.type)+"（第 "+(e.lineno||"?")+" 行）——截图发给 Claude";
+  b.textContent="页面脚本错误："+(e.message||e.type)+"（第 "+(e.lineno||"?")+" 行）——截图发给 Claude";
   document.body.appendChild(b);
 });
 const $ = s => document.querySelector(s);
@@ -1134,24 +857,26 @@ let twRaf = 0, LAST_LIVE = null, LIVE = {timer:null,running:false,dateWarnAt:0};
 
 /* ── 主题 ── */
 const THEMES = {
-  /* 各主题产品色（prod）均按各自面板底色跑过 CVD 全对校验（validate_palette --pairs all 全 PASS）；
-     亮红+暗金的亮度阶梯是色障兜底，勿拉平。ramp = 省份按通航机场数 1/3/6/10+ 的单色阶。 */
-  dark:   {name:"✦ 深空蓝", ramp:["#18355c","#1d4170","#235089","#2a62a8"], none:"#101828",
-           prod:["#e85058","#8f7bff","#a56a00","#0d9488"]},
-  radar:  {name:"◎ 塔台琥珀", ramp:["#20262f","#272e39","#2f3743","#37404e"], none:"#12151a",
-           prod:["#e85058","#a371f7","#a56a00","#0d9488"]},
-  synth:  {name:"🌆 合成波", ramp:["#3a2d5c","#45346a","#51407a","#5e4c8c"], none:"#221a38",
-           prod:["#fd3f5e","#9d50e0","#9a6a10","#149cae"]},
-  brutal: {name:"🧱 新粗野", ramp:["#ffd9a8","#ffc171","#ffa438","#ff8a1f"], none:"#f3ead8",
-           prod:["#e02f3d","#1f4fd8","#eda100","#00a86b"]},
-  crt:    {name:"▮ 琥珀终端", ramp:["#241f18","#2b251c","#332c20","#3b3325"], none:"#0f0c08",
-           prod:["#e85058","#a371f7","#a56a00","#0d9488"]}
+  /* 只保留深 / 浅两套；已下线主题的配色归档在 docs/theme-palettes-archive.md，供后续微调参考。
+     产品色（prod）与省份色阶（ramp）沿用已过 CVD 全对校验的既有色值，勿随手改；
+     ramp = 省份按通航机场数 1/3/6/10+ 的单色阶。 */
+  dark:  {ramp:["#18355c","#1d4170","#235089","#2a62a8"], none:"#101828",
+          prod:["#e85058","#8f7bff","#a56a00","#0d9488"]},
+  light: {ramp:["#cde2fb","#86b6ef","#5598e7","#2a78d6"], none:"#e7e4da",
+          prod:["#2a78d6","#e34948","#eda100","#1baf7a"]}
 };
 if(!THEMES[document.documentElement.dataset.theme])
-  document.documentElement.dataset.theme="crt";  // 清理已删除主题的旧记忆
-const theme = () => document.documentElement.dataset.theme || "crt";
+  document.documentElement.dataset.theme="dark";  // 旧主题记忆（crt 等）自动回落到深色
+const theme = () => document.documentElement.dataset.theme || "dark";
 const prodCol = i => THEMES[theme()].prod[i] || "#888";
+/* 主题按钮：深色时显示太阳（点了变浅），浅色时显示月亮 */
+function syncThemeBtn(){
+  const l=theme()==="light", b=$("#theme"), u=b&&b.querySelector("use");
+  if(u) u.setAttribute("href",l?"#i-moon":"#i-sun");
+  if(b){ const t=l?"切换到深色":"切换到浅色"; b.title=t; b.setAttribute("aria-label",t); }
+}
 function applyThemeColors(){
+  syncThemeBtn();
   document.querySelectorAll(".prov").forEach(p=>{
     const b=+p.dataset.bin;
     p.style.fill = b>=0? THEMES[theme()].ramp[b] : THEMES[theme()].none;
@@ -1163,19 +888,44 @@ function applyThemeColors(){
   drawArcs();
 }
 function buildLegend(){
-  $("#legend").innerHTML=`<div class="lt">产品</div>`+
+  $("#legend").innerHTML=`<div class="lt">档位</div>`+
     D.products.map((p,i)=>`<div class="l"><span class="d" style="background:${prodCol(i)}"></span>${
       p[0]==="HNA666"?"海航666":p[0]==="HNA2666"?"海航2666":p[0]==="HNA66666"?"海航66666":"长龙499"
     }</div>`).join("")+
     `<div class="sep"></div><div class="lt">省份 · 通航机场数</div>
      <div class="pr">${THEMES[theme()].ramp.map((c,i)=>`<i style="background:${c}"></i>`).join("")}
      <span style="color:var(--ink3);margin-left:4px">1 · 3 · 6 · 10+</span></div>
-     <div class="note">弧线颜色 = 主导产品 · 粗细 = 可售段数</div>`;
+     <div class="note">弧线颜色 = 主导档位 · 粗细 = 可售航段数</div>`;
+}
+
+/* 「关于」浮层：档位 / 可售窗口 / 停售日期 / 数据说明（顶栏只留一行摘要） */
+function buildAbout(){
+  const bo=D.blackouts.filter(b=>b[1]>=D.min_date&&b[0]<=D.max_date).map(b=>b[0].slice(5)+"~"+b[1].slice(5));
+  $("#aboutpop").innerHTML=[
+    ["档位","海航随心飞 666 / 2666 / 66666，长龙 499"],
+    ["可售窗口",D.min_date+" ~ "+D.max_date],
+    ["停售日期",bo.length?bo.join("、")+"（666 / 2666 春运期间不可飞）":"—"],
+    ["数据说明","经停航班按航段分别统计；666 / 2666 已扣除春运停售日期"],
+    ["数据来源","HNA666-flight-map（社区整理）· 更新于 "+(D.generated||"—")+" · 构建于 __BUILD__"],
+    ["提示","航线数据为社区快照，个别航班可能已被航司调整，以官方售票页面为准；「查余票」需连接本机查询服务"]
+  ].map(([k,v])=>`<div class="ar"><b>${k}</b><span>${v}</span></div>`).join("");
+}
+function hideAbout(){
+  const a=$("#aboutpop"); if(!a||a.hidden) return;
+  a.hidden=true; $("#about").setAttribute("aria-expanded","false");
 }
 
 /* ── 工具 ── */
-function toast(msg, ms=1900){
-  const t=$("#toast"); t.textContent=msg; t.classList.add("on");
+const TOAST_IC={ok:"check-circle",err:"x-circle",warn:"alert",run:"clock"};
+function toast(msg, ms=1900, kind){
+  const t=$("#toast"); t.textContent="";
+  if(kind&&TOAST_IC[kind]){   /* 状态用内联 SVG 图标；文案始终是纯文本节点 */
+    const sv=document.createElementNS(NS,"svg"); sv.setAttribute("class","ic sm");
+    const u=document.createElementNS(NS,"use"); u.setAttribute("href","#i-"+TOAST_IC[kind]);
+    sv.appendChild(u); t.appendChild(sv);
+  }
+  t.appendChild(document.createTextNode(msg));
+  t.classList.add("on");
   clearTimeout(t._h); t._h=setTimeout(()=>t.classList.remove("on"), ms);
 }
 function resolve(t){
@@ -1218,7 +968,7 @@ function addRegion(side,k,v){
   const i=arr.findIndex(r=>r.k===k&&r.v===v);
   let added;
   if(i>=0){arr.splice(i,1);added=false;} else {arr.push({k,v});added=true;}
-  toast((side==="f"?"✈ 出发":"◉ 到达")+(added?" ＋ ":" － ")+v
+  toast((side==="f"?"出发":"到达")+(added?" + ":" − ")+v
     +"　｜ 已选 "+arr.length+" 个",1900);
   apply();
   // 手机端：选了出发/到达就弹出结果抽屉；出发+到达都选了且有命中才收起控制区
@@ -1229,6 +979,7 @@ function addRegion(side,k,v){
    用户点「筛选与查询」整行即可展开——不再有右上角小箭头 */
 function openSheetIfMobile(collapse){
   if(!isMob()) return;
+  hideAbout();
   document.body.classList.add("panel-open");
   if(collapse && window.__setCtrl) window.__setCtrl(true);
 }
@@ -1421,7 +1172,7 @@ function drawMap(){
       c.addEventListener("click",e=>{e.stopPropagation();provMenu(e,city,"c",true);});
       c.addEventListener("mousemove",e=>{
         const lv=liveForCity(city);
-        const lvs=lv? `<div class="s m" style="color:var(--ink)">🛰 `+
+        const lvs=lv? `<div class="s m" style="color:var(--ink)">余票：`+
           lv.sum.slice(0,3).map(([k,v])=>
             `${k} 余${v.s}${isFinite(v.p)?" ¥"+v.p:""} (${v.d.length}天)`).join(" ｜ ")+
           (lv.sum.length>3?` <span style="color:var(--ink3)">+${lv.sum.length-3}条</span>`:"")+`</div>` : "";
@@ -1484,15 +1235,15 @@ function liveForCity(city){
 }
 /* 点击城市 → 面板下方展开该城市全部有票航线的实时明细 */
 function renderCityDetail(city){
-  const head=`<div class="hd">🛰 ${city} 实时余票明细<span class="x" onclick="this.closest('#arcdetail').innerHTML=''">收起 ✕</span></div>`;
+  const head=`<div class="hd">${city} 余票明细<span class="x" onclick="this.closest('#arcdetail').innerHTML=''">收起</span></div>`;
   if(!LAST_LIVE||!LAST_LIVE.results)
-    return head+`<div class="ph">还没有实时数据——点「🛰 查实时余票」后再点城市，这里显示与该城市相关的全部有票航线明细。</div>`;
+    return head+`<div class="ph">还没有实时数据——点「查余票」后再点城市，这里显示与该城市相关的全部有票航线明细。</div>`;
   let body="";
   for(const r of LAST_LIVE.results){
     if(r.fc!==city&&r.tc!==city) continue;
     const fls=[...(r.flights||[])].sort((a,b)=>(fflPrice(b)!=null)-(fflPrice(a)!=null)||b.seats-a.seats);
     if(!fls.length) continue;
-    body+=`<div class="grp" style="position:static;padding:4px 2px;margin:6px -4px 0">✈ ${r.fc} → ${r.tc} · ${r.date}</div>
+    body+=`<div class="grp" style="position:static;padding:4px 2px;margin:6px -4px 0"><svg class="ic sm"><use href="#i-plane"/></svg>${r.fc} → ${r.tc} · ${r.date}</div>
       <table><tr><th>航班</th><th>时刻</th><th>类型</th><th>余票</th><th>档位</th><th>价格</th></tr>`+
       fls.map(f=>{
         const fp=fflPrice(f), rp=regPrice(f);
@@ -1505,7 +1256,7 @@ function renderCityDetail(city){
           }
           return `<span style="white-space:nowrap;color:var(--ink3)">普通 余${v.seats}${v.price!=null?" ¥"+v.price:""}</span>`;
         }).join("<br>")}</td>
-        <td>${fp!=null?`<b style="color:var(--ac)">¥${fp}</b>`:"—"}${rp!=null?`<span style="color:var(--ink3);font-size:11px">（普通¥${rp}）</span>`:""}</td></tr>`;
+        <td>${fp!=null?`<b style="color:var(--ac)">¥${fp}</b>`:"—"}${rp!=null?`<span style="color:var(--ink3);font-size:var(--fs-11)">（普通¥${rp}）</span>`:""}</td></tr>`;
       }).join("")+`</table>`;
   }
   return head+(body||`<div class="ph">${city} 相关航线在本次查询里都没有飞飞乐票（或不在查询范围）。</div>`);
@@ -1550,12 +1301,12 @@ function drawArcs(){
       showArcDetail(a.fa,a.ta);});
     p.addEventListener("mousemove",e=>{
       p.style.opacity=.95;
-      const lt = live? `<div class="s m" style="color:var(--ink)">🛰 实时：`+
+      const lt = live? `<div class="s m" style="color:var(--ink)">余票：`+
         Object.entries(live.dates).map(([d,v])=>
           v.reg? `<span style="color:var(--ink3)">${d.slice(5)} 仅普通</span>`
                : `${d.slice(5)} 余${v.s}${v.p!=null?" ¥"+v.p:""}`).join(" ｜ ")+`</div>` : "";
       showTip(e,`<div class="t">${AIRP[a.fa][0].split("/")[0]} → ${AIRP[a.ta][0].split("/")[0]}</div>
-       <div class="s">${a.n} 个可售段</div>
+       <div class="s">${a.n} 个可售航段</div>
        <div class="s m">${Object.keys(a.pc).map(pi=>
          `<span class="pd"><span class="dot" style="background:${prodCol(pi)}"></span>${D.products[pi][1]} × ${a.pc[pi]}</span>`).join(" ")}</div>
        ${lt}
@@ -1655,19 +1406,19 @@ function render(spans){
   for(const s of spans){ const k=AIRP[s[1]][1]+"→"+AIRP[s[2]][1]; pair[k]=(pair[k]||0)+1; }
   const top=Object.entries(pair).sort((a,b)=>b[1]-a[1]).slice(0,5);
   const mx=top[0]?top[0][1]:1;
-  const statHTML=`<div class="sr">命中 <b>${spans.length.toLocaleString("en-US")}</b> 个可售段 · <b>${Object.keys(pair).length.toLocaleString("en-US")}</b> 个城市对</div>`+
-    (top.length>1?"<div class='bt'>热门城市对 TOP "+top.length+"</div>"+top.map(([k,n])=>
+  const statHTML=`<div class="sr">命中 <b>${spans.length.toLocaleString("en-US")}</b> 个可售航段 · <b>${Object.keys(pair).length.toLocaleString("en-US")}</b> 条航线</div>`+
+    (top.length>1?"<div class='bt'>热门航线</div>"+top.map(([k,n])=>
       `<div class="brow"><span class="bl">${k}</span><span class="btrack"><i style="width:${(n/mx*100).toFixed(1)}%"></i></span><span class="bv">${n}</span></div>`).join(""):"");
   if(!spans.length){
-    el.innerHTML='<div id="empty"><span class="big">🌫️</span>没有命中——<br>放宽产品 / 日期，或换出发到达</div>';
+    el.innerHTML='<div id="empty"><span class="big"><svg class="ic xl"><use href="#i-search"/></svg></span>没有命中——<br>放宽档位 / 日期，或换个出发地 / 到达地</div>';
     $("#stat").innerHTML=""; return;
   }
   // 未选出发/到达：不铺全量列表（万级行太重），给引导页
   if(!hasSel && !S.showAll){
-    el.innerHTML=`<div id="empty"><span class="big">🛫</span>
-      <b style="color:var(--ink2)">全国 ${spans.length.toLocaleString("en-US")} 个可售段都在地图上</b><br>
-      搜索框选出发 / 到达，或点地图上的<br>省份 / 机场 / 航线开始筛选<br><br>
-      <button class="linkbtn" id="browseAll">↓ 展开全部航班列表</button></div>`;
+    el.innerHTML=`<div id="empty"><span class="big"><svg class="ic xl"><use href="#i-plane"/></svg></span>
+      <b style="color:var(--ink2)">全国 ${spans.length.toLocaleString("en-US")} 个可售航段都在地图上</b><br>
+      选出发地 / 到达地，或点地图上的<br>省份 / 机场 / 航线开始筛选<br><br>
+      <button class="linkbtn" id="browseAll"><svg class="ic sm"><use href="#i-arrow-down"/></svg>展开全部航班列表</button></div>`;
     $("#stat").innerHTML=statHTML;
     const ba=$("#browseAll");
     if(ba) ba.addEventListener("click",()=>{S.showAll=true;render(matchSpans());});
@@ -1707,7 +1458,7 @@ function render(spans){
       </div>`;
     }
     html+=`<div class="grpwrap${COLLAPSED.has(c)?" closed":""}" data-c="${c}">
-      <div class="grp" title="点击折叠 / 展开"><i class="arrow"></i>${c}<span style="color:var(--ink3);font-weight:400;font-size:11px">${provOf[c]||""}</span>
+      <div class="grp" title="点击折叠 / 展开"><i class="arrow"></i>${c}<span style="color:var(--ink3);font-weight:400;font-size:var(--fs-11)">${provOf[c]||""}</span>
       <span class="cnt">${gcnt} 班</span></div>
       <div class="grpb">${body}</div></div>`;
     if(truncated) break;
@@ -1716,7 +1467,7 @@ function render(spans){
   const allClosed=cities.length>0&&cities.every(c=>COLLAPSED.has(c));
   if(cities.length>=3||allClosed)
     html=`<button class="linkbtn" id="foldall" style="margin:2px 0 8px;padding:4px 12px">${allClosed?"全部展开":"全部折叠"}</button>`+html;
-  if(truncated) html+=`<div id="empty" style="padding:14px 10px">已显示前 ${total} 段——请用出发 / 到达 / 产品缩小范围</div>`;
+  if(truncated) html+=`<div id="empty" style="padding:14px 10px">已显示前 ${total} 段——请用出发地 / 到达地 / 档位缩小范围</div>`;
   el.innerHTML=html;
   el.querySelectorAll(".grpwrap").forEach(w=>{
     w.querySelector(".grp").addEventListener("click",()=>{
@@ -1769,7 +1520,7 @@ function filterTags(){
   if(S.d1||S.d2){ const f=x=>x?x.slice(5).replace("-","/"):"…";
     t.push({k:"date",label:"日期 "+f(S.d1)+" ~ "+f(S.d2)}); }
   if(S.prods.size) t.push({k:"prods",
-    label:"产品 "+[...S.prods].sort((a,b)=>a-b).map(i=>D.products[i][1]).join("/")});
+    label:"档位 "+[...S.prods].sort((a,b)=>a-b).map(i=>D.products[i][1]).join("/")});
   if(S.direct) t.push({k:"direct",label:"只看直飞"});
   return t;
 }
@@ -1792,7 +1543,7 @@ function renderFbar(){
   const ts=filterTags();
   if(!ts.length){bar.style.display="none";bar.innerHTML="";return;}
   bar.style.display="flex";
-  bar.innerHTML=ts.map(t=>`<span class="ftag" data-k="${t.k}" title="点击移除该条件">${t.label}<i>✕</i></span>`).join("")
+  bar.innerHTML=ts.map(t=>`<span class="ftag" data-k="${t.k}" title="点击移除该条件">${t.label}<i><svg class="ic"><use href="#i-close"/></svg></i></span>`).join("")
     +`<button class="fclear">清空全部</button>`;
   bar.querySelectorAll(".ftag").forEach(el=>el.addEventListener("click",()=>clearFilter(el.dataset.k)));
   bar.querySelector(".fclear").addEventListener("click",resetAll);
@@ -1908,9 +1659,9 @@ function provMenu(e,name,kind,has){
   const int_=S.t.some(r=>r.k===kind&&r.v===name);
   const lv = kind==="c" && liveForCity(name);
   const m=$("#menu");
-  m.innerHTML=`<div data-a="f">✈ ${inf?"移除出发":"加入出发"}：${name}</div>
-    <div data-a="t">◉ ${int_?"移除到达":"加入到达"}：${name}</div>`+
-    (lv?`<div data-live="1">🛰 查看实时余票明细（${lv.sum.length} 条有票航线）</div>`:"");
+  m.innerHTML=`<div data-a="f"><svg class="ic sm"><use href="#i-plane"/></svg>${inf?"移除出发":"加入出发"}：${name}</div>
+    <div data-a="t"><svg class="ic sm"><use href="#i-pin"/></svg>${int_?"移除到达":"加入到达"}：${name}</div>`+
+    (lv?`<div data-live="1"><svg class="ic sm"><use href="#i-pulse"/></svg>查看余票明细（${lv.sum.length} 条有票航线）</div>`:"");
   m.style.display="block"; m.style.left=Math.min(e.clientX,innerWidth-180)+"px";
   m.style.top=Math.min(e.clientY,innerHeight-100)+"px";
   m.querySelectorAll("div").forEach(d=>d.addEventListener("click",()=>{
@@ -1988,7 +1739,7 @@ function bindCtrl(){
   /* 控制区收纳筐：收起让位给结果；点搜索框自动展开；查询启动/看明细时自动收起 */
   const setCtrl=off=>{
     document.body.classList.toggle("ctrl-off",off);
-    const i=$("#ctrltog i"); if(i) i.textContent=off?"▸":"▾";
+    $("#ctrltog").setAttribute("aria-expanded",String(!off));
     const s=$("#ctrlsum");
     if(s) s.textContent=off?("已收起 · "+(filterTags().length||0)+" 项条件"):"";
   };
@@ -1999,35 +1750,28 @@ function bindCtrl(){
   $("#from").addEventListener("focus",()=>setCtrl(false));
   $("#to").addEventListener("focus",()=>setCtrl(false));
   window.__setCtrl=setCtrl;
-  $("#theme").addEventListener("click",e=>{
+  /* 主题：深 / 浅一键切换（记忆在浏览器；?theme= 可直达） */
+  $("#theme").addEventListener("click",()=>{
+    document.documentElement.dataset.theme = theme()==="light"?"dark":"light";
+    try{ localStorage.setItem("ffl-theme-v2",theme()); }catch(err){}
+    applyThemeColors();
+  });
+  /* 「关于」浮层：点按钮开合，点空白处或 Esc 关闭 */
+  $("#about").addEventListener("click",e=>{
     e.stopPropagation();
-    const m=$("#thememenu");
-    m.innerHTML=Object.entries(THEMES).map(([k,t])=>
-      `<div data-t="${k}"><span style="display:inline-block;width:16px;color:var(--ac)">${k===theme()?"✓":""}</span>${t.name}</div>`).join("");
-    m.style.display="block";
-    const r=e.currentTarget.getBoundingClientRect();
-    m.style.left=Math.min(r.left,innerWidth-180)+"px";
-    /* 手机端工具列贴底：下方放不下就往上弹 */
-    let top=r.bottom+8;
-    const mh=m.offsetHeight;
-    if(top+mh>innerHeight-8) top=Math.max(8,r.top-mh-8);
-    m.style.top=top+"px";
-    m.querySelectorAll("div").forEach(d=>d.addEventListener("click",()=>{
-      const h=document.documentElement;
-      h.dataset.theme=d.dataset.t;
-      localStorage.setItem("ffl-theme-v2",d.dataset.t);
-      applyThemeColors();
-      m.style.display="none";
-      toast(THEMES[d.dataset.t].name);
-    }));
+    const ap=$("#aboutpop"), ab=e.currentTarget, r=ab.getBoundingClientRect();
+    if(!ap.hidden){ hideAbout(); return; }
+    ap.hidden=false; ab.setAttribute("aria-expanded","true");
+    ap.style.right=Math.max(8,innerWidth-r.right)+"px";
+    ap.style.top=""; ap.style.bottom="";
+    if(r.bottom+8+ap.offsetHeight<=innerHeight) ap.style.top=(r.bottom+8)+"px";   // 桌面：按钮下方
+    else ap.style.bottom=Math.max(8,innerHeight-r.top+8)+"px";                     // 手机：按钮上方
   });
   document.addEventListener("click",e=>{
-    const m=$("#thememenu");
-    if(m.style.display==="block" && !m.contains(e.target) && e.target!==$("#theme")
-       && !$("#theme").contains(e.target)) m.style.display="none";
+    if(!$("#aboutpop").hidden && !(e.target.closest&&e.target.closest("#aboutpop,#about"))) hideAbout();
   },true);   /* 捕获阶段：地图省份/航线 click 会 stopPropagation，冒泡阶段收不到 */
   $("#swap").addEventListener("click",e=>{
-    const i=e.currentTarget.querySelector("i");
+    const i=e.currentTarget.querySelector(".ic");
     i.style.transform="rotate(180deg)";
     setTimeout(()=>i.style.transform="",320);
     [S.f,S.t]=[S.t,S.f];
@@ -2133,7 +1877,7 @@ function bindCtrl(){
     document.addEventListener("focusout",()=>setTimeout(kbReset,120));
   }
   addEventListener("keydown",e=>{
-    if(e.key==="Escape"){ hideMenu(); hideTip(); closeSheet(); }
+    if(e.key==="Escape"){ hideMenu(); hideTip(); hideAbout(); closeSheet(); }
   });
 }
 
@@ -2218,7 +1962,7 @@ function liveTables(st){
   for(const r of (st.results||[])){
     const fls=[...(r.flights||[])].sort((a,b)=>(fflPrice(b)!=null)-(fflPrice(a)!=null)||b.seats-a.seats);
     if(!fls.length) continue;
-    html+=`<div class="grp">▸ ${r.fc} → ${r.tc} · ${r.date}</div>
+    html+=`<div class="grp"><svg class="ic sm right"><use href="#i-chevron"/></svg>${r.fc} → ${r.tc} · ${r.date}</div>
       <table><tr><th>航班</th><th>时刻</th><th>类型</th><th>余票</th><th>档位</th><th>价格</th></tr>`+
       fls.map(f=>{
         const fp=fflPrice(f), rp=regPrice(f);
@@ -2231,7 +1975,7 @@ function liveTables(st){
           }
           return `<span style="white-space:nowrap;color:var(--ink3)">普通 余${v.seats}${v.price!=null?" ¥"+v.price:""}</span>`;
         }).join("<br>")}</td>
-        <td>${fp!=null?`<b style="color:var(--ac)">¥${fp}</b>`:"—"}${rp!=null?`<span style="color:var(--ink3);font-size:11px">（普通¥${rp}）</span>`:""}${f.tax!=null?`<span style="color:var(--ink3);font-size:11px"> +${f.tax}</span>`:""}</td></tr>`;
+        <td>${fp!=null?`<b style="color:var(--ac)">¥${fp}</b>`:"—"}${rp!=null?`<span style="color:var(--ink3);font-size:var(--fs-11)">（普通¥${rp}）</span>`:""}${f.tax!=null?`<span style="color:var(--ink3);font-size:11px"> +${f.tax}</span>`:""}</td></tr>`;
       }).join("")+
       `</table>`;
   }
@@ -2239,14 +1983,14 @@ function liveTables(st){
 }
 /* 点击航线 → 面板下方展开该城市对的 日期×航班 实时明细 */
 function renderPairDetail(fc,tc){
-  const head=`<div class="hd">🛰 ${fc} → ${tc} 实时明细<span class="x" onclick="this.closest('#arcdetail').innerHTML=''">收起 ✕</span></div>`;
+  const head=`<div class="hd">${fc} → ${tc} 余票明细<span class="x" onclick="this.closest('#arcdetail').innerHTML=''">收起</span></div>`;
   if(!LAST_LIVE||!LAST_LIVE.results)
-    return head+`<div class="ph">还没有实时数据——点「🛰 查实时余票」后，这里显示该航线 日期×航班 的时间/余票/价格明细。</div>`;
+    return head+`<div class="ph">还没有实时数据——点「查余票」后，这里显示该航线 日期×航班 的时间/余票/价格明细。</div>`;
   let body="";
   for(const r of LAST_LIVE.results){
     if(r.fc!==fc||r.tc!==tc||!(r.flights||[]).length) continue;
     const fls=[...r.flights].sort((a,b)=>(fflPrice(b)!=null)-(fflPrice(a)!=null)||b.seats-a.seats);
-    body+=`<div class="grp" style="position:static;padding:4px 2px;margin:6px -4px 0">📅 ${r.date}</div>
+    body+=`<div class="grp" style="position:static;padding:4px 2px;margin:6px -4px 0"><svg class="ic sm"><use href="#i-calendar"/></svg>${r.date}</div>
       <table><tr><th>航班</th><th>时刻</th><th>类型</th><th>余票</th><th>档位</th><th>价格</th></tr>`+
       fls.map(f=>{
         const fp=fflPrice(f), rp=regPrice(f);
@@ -2259,10 +2003,10 @@ function renderPairDetail(fc,tc){
           }
           return `<span style="white-space:nowrap;color:var(--ink3)">普通 余${v.seats}${v.price!=null?" ¥"+v.price:""}</span>`;
         }).join("<br>")}</td>
-        <td>${fp!=null?`<b style="color:var(--ac)">¥${fp}</b>`:"—"}${rp!=null?`<span style="color:var(--ink3);font-size:11px">（普通¥${rp}）</span>`:""}</td></tr>`;
+        <td>${fp!=null?`<b style="color:var(--ac)">¥${fp}</b>`:"—"}${rp!=null?`<span style="color:var(--ink3);font-size:var(--fs-11)">（普通¥${rp}）</span>`:""}</td></tr>`;
       }).join("")+`</table>`;
   }
-  return head+(body||`<div class="ph">该航线不在刚才的查询范围里，或所查日期均无票——调整范围后重新点「🛰 查实时余票」。</div>`);
+  return head+(body||`<div class="ph">该航线不在刚才的查询范围里，或所查日期均无票——调整范围后重新点「查余票」。</div>`);
 }
 function showArcDetail(fa,ta){
   $("#arcdetail").innerHTML=renderPairDetail(AIRP[fa][1],AIRP[ta][1]);
@@ -2273,7 +2017,7 @@ function showArcDetail(fa,ta){
 function liveProgress(st){
   const done=st.lines.filter(l=>l.status==="done"||l.status==="empty").length;
   const cur=[...st.lines].reverse().find(l=>l.status==="start");
-  $("#liveout").innerHTML=`<div class="pg">🛰 查询中 ${done}/${st.lines.at(-1)?.total??""} ·
+  $("#liveout").innerHTML=`<div class="pg">查询中 ${done}/${st.lines.at(-1)?.total??""} ·
     <span class="cur">${cur?cur.label:""}</span><br>
     <span style="color:var(--ink3)">被限流自动退避 · 每查完一对立刻显示在下方</span></div>`
     + liveTables(st);
@@ -2284,12 +2028,12 @@ function liveResult(st, fromSnap){
   $("#livecancel").style.display="none";
   LIVE.running=false; $("#live").disabled=false; updateHint();
   const s=st.summary||{};
-  if(st.error) toast("❌ 查询失败："+st.error.slice(0,40),3600);
-  else if(fromSnap) toast("📡 连不上实时后端——以下为服务器定时快照，不是即时查询",3800);
-  else if(s.flights) toast(`✅ 完成：${s.pairs??0} 城市对有票，共 ${s.flights} 个航班 余票≈${s.seats??0} 张`,4200);
+  if(st.error) toast("查询失败："+st.error.slice(0,40),3600,"err");
+  else if(fromSnap) toast("连不上实时后端——以下是服务器定时快照，不是即时查询",3800,"warn");
+  else if(s.flights) toast(`完成：${s.pairs??0} 条航线有票，共 ${s.flights} 个航班，余票约 ${s.seats??0} 张`,4200,"ok");
   else if(st.lines.length) toast("查询完成：没有查到有票航班",3200);
   if(st.error){
-    $("#liveout").innerHTML=`<div class="err">❌ ${st.error}
+    $("#liveout").innerHTML=`<div class="err">${st.error}
       （电脑浏览器登录 m.hnair.com 查一次飞飞乐 → F12 → airLowFareSearch → Copy as cURL →
       存到服务器 data/curl.txt）</div>`;
     $("#liveout").scrollIntoView({behavior:"smooth",block:"nearest"});
@@ -2297,7 +2041,7 @@ function liveResult(st, fromSnap){
   }
   let html="";
   if(Object.keys(s).length){
-    html+=`<div class="sum">📊 实时统计：有票 <b>${s.pairs??0}</b> 城市对 ｜ 可换航班 <b>${s.flights??0}</b>
+    html+=`<div class="sum">实时统计：<b>${s.pairs??0}</b> 条航线有票 ｜ 可换航班 <b>${s.flights??0}</b>
       ｜ 余票 ≈<b>${s.seats??0}</b> 张`+
       (s.queried!=null?` ｜ 查询 ${s.queried} 次 / ${s.seconds??0}s`:"")+
       (s.cancelled?" ｜ <span style='color:var(--p666)'>已中断</span>":"")+"</div>";
@@ -2308,7 +2052,7 @@ function liveResult(st, fromSnap){
   apply();   // 地图弧线高亮有票航线 + 列表徽章
   $("#liveout").scrollIntoView({behavior:"smooth",block:"start"});
   const hit=[...new Set((st.results||[]).filter(r=>(r.flights||[]).some(f=>fflPrice(f)!=null)).map(r=>r.fc+"→"+r.tc))];
-  if(hit.length) setTimeout(()=>toast((fromSnap?"🗺 快照里有票的航线：":"🗺 地图上发光的航线 = 查到有票：")+hit.slice(0,4).join("、")+(hit.length>4?" 等":""),4200),400);
+  if(hit.length) setTimeout(()=>toast((fromSnap?"快照里有票的航线：":"地图上发光的航线即查到有票：")+hit.slice(0,4).join("、")+(hit.length>4?" 等":""),4200),400);
 }
 /* 连不上实时后端 → 用服务器定时快照兜底。
    只展示与当前筛选（出发 / 到达 / 日期）匹配的航线；匹配不到就直说"没有"，
@@ -2323,8 +2067,8 @@ function renderSnapFallback(headline){
   const when=w?`（${S.d1.slice(5).replace("-","/")}~${S.d2.slice(5).replace("-","/")}）`:"";
   const lan="__LANURL__", ts="__TSURL__";
   const how=`要查即时 / 其他航线 / 其他日期，需连接本机 server.py——`+
-    (ts?`装了 Tailscale 的设备直接开 <a href="${ts}" style="color:#9cc4ff">${ts}</a>；`:"")+
-    (lan?`同一 Wi-Fi 直接开 <a href="${lan}" style="color:#9cc4ff">${lan}</a>；`:"")+
+    (ts?`装了 Tailscale 的设备直接开 <a href="${ts}" style="color:var(--ac)">${ts}</a>；`:"")+
+    (lan?`同一 Wi-Fi 直接开 <a href="${lan}" style="color:var(--ac)">${lan}</a>；`:"")+
     `或在能 SSH 的电脑执行 ssh -L 8000:127.0.0.1:8000 用户@服务器，再刷新本页。`;
   const box=html=>`<div class="err" style="border-color:var(--ac);color:var(--ink2);background:var(--panel2)">${html}</div>`;
   const summarize=rows=>{ const pairs=new Set(); let fl=0, seats=0;
@@ -2334,19 +2078,19 @@ function renderSnapFallback(headline){
   if(hit.length){
     liveResult({results:hit, summary:summarize(hit), error:"", lines:[]}, true);
     $("#liveout").insertAdjacentHTML("afterbegin", box(
-      `${headline}<br>📡 快照 ${SNAP.generated||"未知时间"} 服务器抓取（数据日期 ${SNAP.date||"—"}，每 30 分钟更新）：`+
+      `${headline}<br>快照 ${SNAP.generated||"未知时间"} 服务器抓取（数据日期 ${SNAP.date||"—"}，每 30 分钟更新）：`+
       `<b>与「${route}${when}」匹配 ${hit.length} 条航线</b>。`+
       `<details style="margin-top:6px"><summary style="cursor:pointer;color:var(--ink3)">如何查即时 / 其他航线 / 其他日期？</summary>`+
       `<div style="margin-top:4px">${how}</div></details>`));
   }else{
     $("#liveout").innerHTML=box(
-      `${headline}<br>⚠️ 最近快照（${SNAP.generated||"未知时间"} 抓取，数据日期 ${SNAP.date||"—"}）只覆盖服务器监控的 ${all.length} 条航线，`+
-      `<b>没有「${route}${when}」的数据</b>。底部「命中 N 个可售段」是离线底表统计，不是实时余票。${how}`)+
-      `<div style="padding:8px 2px 2px"><button class="linkbtn" id="snapAll" style="margin-top:0">↓ 仍要查看快照全部内容（${all.length} 条监控航线）</button></div>`;
+      `${headline}<br>最近快照（${SNAP.generated||"未知时间"} 抓取，数据日期 ${SNAP.date||"—"}）只覆盖服务器监控的 ${all.length} 条航线，`+
+      `<b>没有「${route}${when}」的数据</b>。底部「命中 N 个可售航段」是航线数据的离线统计，不是实时余票。${how}`)+
+      `<div style="padding:8px 2px 2px"><button class="linkbtn" id="snapAll" style="margin-top:0"><svg class="ic sm"><use href="#i-arrow-down"/></svg>仍要查看快照全部内容（${all.length} 条监控航线）</button></div>`;
     $("#snapAll").addEventListener("click",()=>{
       liveResult({results:all, summary:SNAP.summary||summarize(all), error:"", lines:[]}, true);
       $("#liveout").insertAdjacentHTML("afterbegin", box(
-        `📡 以下是快照<b>全部内容</b>（${SNAP.generated||""} 抓取，数据日期 ${SNAP.date||""}）——与你的筛选「${route}${when}」无关。`));
+        `以下是快照<b>全部内容</b>（${SNAP.generated||""} 抓取，数据日期 ${SNAP.date||""}）——与你的筛选「${route}${when}」无关。`));
       $("#liveout").firstElementChild.scrollIntoView({behavior:"smooth",block:"start"});
     });
   }
@@ -2391,8 +2135,8 @@ async function pollLive(){
 $("#live").addEventListener("click",async()=>{
   if(LIVE.running) return;
   if(!S.f.length||!S.t.length){
-    toast("⚠ 先选出发和到达——搜索框或点地图，可多选",2600);
-    $("#liveout").innerHTML='<div class="ph">先选出发和到达（搜索框或点地图，可多选）。</div>';
+    toast("先选出发地和到达地——搜索框或点地图，可多选",2600,"warn");
+    $("#liveout").innerHTML='<div class="ph">先选出发地和到达地（搜索框或点地图，可多选）。</div>';
     $("#liveout").scrollIntoView({behavior:"smooth",block:"nearest"});
     return;
   }
@@ -2401,7 +2145,7 @@ $("#live").addEventListener("click",async()=>{
     const now=Date.now();
     if(!(LIVE.dateWarnAt && now-LIVE.dateWarnAt<8000)){
       LIVE.dateWarnAt=now;
-      toast("⚠ 还没选日期——先填 📅 起止范围！确定只查明天的话，8 秒内再点一次",4600);
+      toast("还没选日期——先填起止范围；确定只查明天，8 秒内再点一次",4600,"warn");
       return;
     }
   }
@@ -2418,8 +2162,8 @@ $("#live").addEventListener("click",async()=>{
         renderSnapFallback("这个在线网页（GitHub Pages）连不上实时服务——手机流量打开时属正常。");
         return;
       }
-      $("#liveout").innerHTML=`<div class="err">❌ 这个在线网页连不了实时票——完整版就在你自己的服务器上。<br>
-        ${lan?`<a href="${lan}" style="color:#9cc4ff;text-decoration:underline;word-break:break-all">👉 点这里打开服务器完整版（实时查票开箱即用）</a><br>`:""}
+      $("#liveout").innerHTML=`<div class="err">这个在线网页连不了实时票——完整版就在你自己的服务器上。<br>
+        ${lan?`<a href="${lan}" style="color:var(--ac);text-decoration:underline;word-break:break-all">点这里打开服务器完整版（实时查票开箱即用）</a><br>`:""}
         <span style="color:var(--ink3)">同一 Wi-Fi 直接点上面链接；不在同一网络就在任意能 SSH 的电脑上执行
         <b>ssh -L 8000:127.0.0.1:8000 用户@服务器</b>，然后刷新本页会自动连上 127.0.0.1:8000</span>
         <div style="display:flex;gap:6px;margin-top:8px;align-items:center">
@@ -2431,15 +2175,15 @@ $("#live").addEventListener("click",async()=>{
       $("#liveout").scrollIntoView({behavior:"smooth",block:"nearest"});
       $("#apisave").addEventListener("click",async()=>{
         const u=$("#apiurl").value.trim().replace(/\/+$/,"");
-        if(!u){ toast("先填后端地址"); return; }
+        if(!u){ toast("先填后端地址",1900,"warn"); return; }
         localStorage.setItem("ffl-api",u);
         const ok=await apiProbe();
-        if(ok){ toast("🔗 已连接 "+(ok||"（同源）")); $("#liveout").innerHTML=""; }
-        else toast("❌ 这个地址也连不上——确认 server.py 在跑、地址正确、来源在 CORS 白名单");
+        if(ok){ toast("已连接 "+(ok||"（同源）"),1900,"ok"); $("#liveout").innerHTML=""; }
+        else toast("这个地址也连不上——确认 server.py 在跑、地址正确、来源在 CORS 白名单",3200,"err");
       });
       return;
     }
-    toast("🔗 已连接实时服务 "+(b||"（同源）"),2400);
+    toast("已连接实时服务 "+(b||"（同源）"),2400,"ok");
   }
   let j;
   try{
@@ -2447,10 +2191,10 @@ $("#live").addEventListener("click",async()=>{
   }catch{
     LIVE_API=null;   // 后端可能刚关掉，下次点击重新探测
     if(SNAP){
-      renderSnapFallback("📡 后端连接断开（隧道断了或服务器没开）。");
+      renderSnapFallback("后端连接断开（隧道断了或服务器没开）。");
     }else{
-      toast("❌ 连不上本机服务——请确认 server.py 还在运行",3200);
-      $("#liveout").innerHTML='<div class="err">❌ 连不上本机服务（探测过的地址：同源 / Tailscale / 局域网 / 127.0.0.1 / localhost）。<br>确认 server.py 在运行；外网设备装 Tailscale 开 __TSURL__，或先建隧道 ssh -L 8000:127.0.0.1:8000 用户@服务器。</div>';
+      toast("连不上本机服务——请确认 server.py 还在运行",3200,"err");
+      $("#liveout").innerHTML='<div class="err">连不上本机服务（探测过的地址：同源 / Tailscale / 局域网 / 127.0.0.1 / localhost）。<br>确认 server.py 在运行；外网设备装 Tailscale 开 __TSURL__，或先建隧道 ssh -L 8000:127.0.0.1:8000 用户@服务器。</div>';
     }
     $("#liveout").scrollIntoView({behavior:"smooth",block:"nearest"});
     return;
@@ -2458,7 +2202,7 @@ $("#live").addEventListener("click",async()=>{
   if(!j.ok){
     if((j.error||"").includes("已有查询")){
       // 已有任务在跑 → 直接接入它的进度显示，而不是报错
-      toast("⏳ 已有查询在跑——已接入它的进度",2600);
+      toast("已有查询在跑——已接入它的进度",2600,"run");
       LIVE.running=true; $("#live").disabled=true;
       $("#livecancel").style.display="";
       $("#liveout").innerHTML='<div class="pg">接入中…</div>';
@@ -2466,15 +2210,15 @@ $("#live").addEventListener("click",async()=>{
       pollLive();
       return;
     }
-    toast("❌ "+(j.error||"启动失败"),3200);
-    $("#liveout").innerHTML=`<div class="err">❌ ${j.error||"启动失败"}</div>`;
+    toast(j.error||"启动失败",3200,"err");
+    $("#liveout").innerHTML=`<div class="err">${j.error||"启动失败"}</div>`;
     $("#liveout").scrollIntoView({behavior:"smooth",block:"nearest"});
     return;
   }
   LIVE.running=true; $("#live").disabled=true;
   $("#livecancel").style.display="";
   if(window.__setCtrl) window.__setCtrl(true);   // 查询启动 → 收起控制区，把空间让给结果
-  toast(`🛰 已启动：约 ${est.pairs*est.days} 次查询，预计 ${Math.max(1,Math.round(est.pairs*est.days*2/60))} 分钟`,3600);
+  toast(`已启动：约 ${est.pairs*est.days} 次查询，预计 ${Math.max(1,Math.round(est.pairs*est.days*2/60))} 分钟`,3600,"ok");
   $("#liveout").innerHTML='<div class="pg">任务已启动…</div>';
   $("#liveout").scrollIntoView({behavior:"smooth",block:"start"});
   pollLive();
@@ -2499,13 +2243,10 @@ function countUp(el,n,ms=850){
   for(const a of AIRP){
     (PROVCITY[a[2]]=PROVCITY[a[2]]||[]).push(a[1]);
   }
-  $("#win").textContent = D.min_date+" ~ "+D.max_date;
-  // 黑出只显示与可售窗口重叠的段
-  const boAll=D.blackouts.filter(b=>b[1]>=D.min_date && b[0]<=D.max_date);
-  $("#bobox").innerHTML=boAll.length?`<span class="bo">黑出 ${boAll.map(b=>{
-    const f=x=>x.slice(5).replace("-","/");
-    return f(b[0])+"~"+f(b[1]);
-  }).join("、")}</span>`:"";
+  const md=x=>x.slice(5);   // 顶栏只放 月-日；完整日期与停售说明在「关于」浮层
+  $("#win").textContent = md(D.min_date)+" ~ "+md(D.max_date);
+  buildAbout();
+  syncThemeBtn();
   buildLegend();
   countUp($("#kF"),D.flights.length);
   countUp($("#kS"),D.spans.length);
@@ -2564,17 +2305,6 @@ function countUp(el,n,ms=850){
 })();
 </script>
 
-<style>
-/* 内嵌思源宋体子集（构建时生成；空则回退系统宋体栈）。
-   故意放在 body 末尾：这 580KB 若写在 head 里会阻塞渲染，手机要等整个
-   HTML 下完才出字；放这里首屏先用系统宋体出地图并可交互，字体到达后 swap */
-@font-face{font-family:"FFL Serif";
-  src:url(data:font/woff2;base64,__FONT_R__) format("woff2");
-  font-weight:400;font-display:swap}
-@font-face{font-family:"FFL Serif";
-  src:url(data:font/woff2;base64,__FONT_B__) format("woff2");
-  font-weight:700;font-display:swap}
-</style>
 </body>
 
 </html>
