@@ -277,13 +277,6 @@ TEMPLATE = r"""<!DOCTYPE html>
 })();
 </script>
 <style>
-/* 内嵌思源宋体子集（构建时生成；空则回退系统宋体栈） */
-@font-face{font-family:"FFL Serif";
-  src:url(data:font/woff2;base64,__FONT_R__) format("woff2");
-  font-weight:400;font-display:swap}
-@font-face{font-family:"FFL Serif";
-  src:url(data:font/woff2;base64,__FONT_B__) format("woff2");
-  font-weight:700;font-display:swap}
 :root{
   color-scheme: dark;
   /* 表面与墨水（深色优先，地图面 #131c38 校准） */
@@ -858,7 +851,6 @@ svg#map.drag{cursor:grabbing}
   border:1px solid var(--line);color:var(--ink2);cursor:pointer;font-size:16px;display:grid;place-items:center;
   transition:.15s;box-shadow:0 6px 20px rgba(3,8,24,.4)}
 #tools button:hover{color:var(--ink);border-color:var(--ac)}
-#tools button.wide{width:auto;padding:0 13px;font-size:12.5px;gap:6px;display:flex;align-items:center}
 
 /* 图例 */
 #legend{position:absolute;right:14px;bottom:14px;z-index:16;background:var(--pop);backdrop-filter:blur(14px);
@@ -965,9 +957,15 @@ html.mob #swap i{display:inline-block}
 /* 输入 16px 防 iOS 聚焦缩放；日期行可收缩——min-content 一旦超屏（≤360px 机型），
    布局视口会被撑爆、整页错位缩放 */
 html.mob .fld input,html.mob .tog input[type=date]{color-scheme:dark;color-scheme:dark;font-size:16px}
-html.mob .tog.dates{flex:1 1 100%;min-width:0}
+/* 手机端文本框与日期框统一 42px：触控目标够大，两行视觉等高 */
+html.mob .fld input{height:42px;min-height:42px;padding-top:0;padding-bottom:0}
+html.mob .tog.dates{flex:1 1 100%;min-width:0;align-items:center}
 html.mob .tog.dates input[type=date]{color-scheme:dark;color-scheme:dark;flex:1 1 0;min-width:0;
-  -webkit-appearance:none;appearance:none}
+  -webkit-appearance:none;appearance:none;
+  height:42px;min-height:42px;padding:0 12px;border-radius:11px;font-size:16px;
+  display:flex;align-items:center;line-height:normal}
+/* iOS Safari 空日期时「年/月/日」默认居中且偏小，这里左对齐并撑满 */
+html.mob .tog.dates input[type=date]::-webkit-date-and-time-value{text-align:left}
 html.mob .tog.dates input[type=date]::-webkit-calendar-picker-indicator{
   display:none;-webkit-appearance:none}   /* 窄屏下图标压字；Android 点框即弹选择器 */
 html.mob .orow{row-gap:8px}
@@ -979,7 +977,6 @@ html.mob .chip{padding:5px 11px}
 html.mob #tools{top:auto;right:10px;bottom:calc(14px + env(safe-area-inset-bottom));gap:7px;transition:opacity .25s}
 body.panel-open #tools{opacity:0;pointer-events:none}
 html.mob #tools button{width:36px;height:36px;font-size:14px}
-html.mob #tools button.wide{width:auto;padding:0 10px;font-size:12px;white-space:nowrap}
 html.mob #tools #collapse{display:none}   /* 与左下悬浮入口重复 */
 /* 结果滚动 + 实时/航线明细表格横向滚动 */
 html.mob #res{-webkit-overflow-scrolling:touch;padding:8px 10px 14px}
@@ -1082,7 +1079,6 @@ html.mob #tools #collapse{display:none}
 <div id="tools">
   <button id="collapse" title="收起 / 展开面板">☰</button>
   <button id="theme" title="切换深浅主题">◐</button>
-  <button id="lucky" title="随机挑一条航线" class="wide">🎲 手气不错</button>
   <button id="zin" title="放大">＋</button>
   <button id="zout" title="缩小">－</button>
   <button id="zhome" title="复位视图">⌂</button>
@@ -1986,20 +1982,6 @@ function bindMap(){
 }
 
 /* ── 控件 ── */
-function lucky(){
-  const pairs=[...ARC_AGG.values()];
-  const pool = pairs.length? pairs : (()=>{
-    const agg={};
-    for(const [fi,fa,ta] of D.spans){ const k=fa+"→"+ta; (agg[k]=agg[k]||{fa:+fa,ta:+ta,n:0}).n++; }
-    return Object.values(agg);
-  })();
-  const a=pool[Math.floor(Math.random()*pool.length)];
-  S.f=[{k:"c",v:AIRP[a.fa][1]}]; S.t=[{k:"c",v:AIRP[a.ta][1]}];
-  $("#from").value=""; $("#to").value="";
-  apply({focus:true});
-  openSheetIfMobile(true);
-  toast("🎲 "+S.f[0].v+" ⇄ "+S.t[0].v);
-}
 function bindCtrl(){
   bindSearch("from"); bindSearch("to");
   /* 控制区收纳筐：收起让位给结果；点搜索框自动展开；查询启动/看明细时自动收起 */
@@ -2094,7 +2076,6 @@ function bindCtrl(){
   $("#zin").addEventListener("click",()=>{const s=$("#map");zoomAt(s.clientWidth/2,s.clientHeight/2,1/1.45);});
   $("#zout").addEventListener("click",()=>{const s=$("#map");zoomAt(s.clientWidth/2,s.clientHeight/2,1.45);});
   $("#zhome").addEventListener("click",()=>tweenVB({...VB0},520));
-  $("#lucky").addEventListener("click",lucky);
   $("#collapse").addEventListener("click",()=>{
     if(isMob()) document.body.classList.toggle("panel-open");
     else document.body.classList.toggle("collapsed");
@@ -2569,6 +2550,17 @@ function countUp(el,n,ms=850){
   }
 })();
 </script>
+<style>
+/* 内嵌思源宋体子集（构建时生成；空则回退系统宋体栈）。
+   故意放在 body 末尾：这 580KB 若写在 head 里会阻塞渲染，手机要等整个
+   HTML 下完才出字；放这里首屏先用系统宋体出地图并可交互，字体到达后 swap */
+@font-face{font-family:"FFL Serif";
+  src:url(data:font/woff2;base64,__FONT_R__) format("woff2");
+  font-weight:400;font-display:swap}
+@font-face{font-family:"FFL Serif";
+  src:url(data:font/woff2;base64,__FONT_B__) format("woff2");
+  font-weight:700;font-display:swap}
+</style>
 </body>
 
 </html>
