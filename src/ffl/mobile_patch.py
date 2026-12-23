@@ -14,8 +14,8 @@ OUT = BASE / "web" / "index.html"
 MARKERS = [
     "html.mob #swap{position:absolute;right:10px;top:50%;transform:translateY(-50%)",
     "html.mob #ctrl .row:first-of-type .fld input{padding-right:46px}",
-    "html.mob body.res-max #ctrl{display:none}",
-    "__fflResBig",
+    "html.mob body.ctrl-off #panel{max-height:none",   # 控制区收起 → 抽屉撑满（替代旧 res-max/右上角小箭头）
+    "html.mob #ctrlbar{flex:none;min-height:46px",      # 「筛选与查询」整行大号可点
 ]
 
 

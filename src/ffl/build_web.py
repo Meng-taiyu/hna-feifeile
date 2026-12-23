@@ -921,7 +921,11 @@ html.mob #panel{left:0;right:0;top:auto;bottom:0;width:auto;max-height:70vh;min-
 body.panel-open #panel{transform:translateY(0)}
 body.collapsed #panel{transform:translateY(115%)}
 /* 抽屉内部分区滚动：控制区收缩给结果区让位，避免"框看不到" */
-html.mob #ctrlbar{flex:none}
+html.mob #ctrlbar{flex:none;min-height:46px;padding:0 12px;cursor:pointer;user-select:none}
+html.mob #ctrltog{flex:1;min-width:0;justify-content:flex-start;gap:9px;min-height:46px;padding:0;font-size:14.5px;color:var(--ink)}
+html.mob #ctrltog i{font-size:16px;width:16px;text-align:center;color:var(--ac);font-weight:700}
+html.mob body.ctrl-off #ctrltog i{transform:none}   /* 文本已是 ▸，不再旋转 */
+html.mob #ctrlsum{margin-left:auto;font-size:11.5px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;min-width:0}
 html.mob #ctrl{flex:none;max-height:min(34vh,260px);overflow-y:auto;overflow-x:hidden;min-height:0;scrollbar-width:thin;
   -webkit-overflow-scrolling:touch}
 html.mob #ctrl{padding:10px 12px 10px;gap:9px}
@@ -939,8 +943,8 @@ html.mob .it{font-size:12.5px}
 html.mob .it+.it{border-top:1px solid var(--hair)}
 html.mob #sheetbar{display:flex;align-items:center;gap:6px;padding:8px 12px 2px;touch-action:none;flex:none}
 html.mob #sheetbar>i{flex:1;height:4px;border-radius:2px;background:var(--line);max-width:76px;margin:0 auto}
-html.mob #sheetbar button{width:30px;height:30px;border:none;background:transparent;color:var(--ink3);
-  font-size:15px;cursor:pointer;flex:none}
+html.mob #sheetbar button{width:38px;height:38px;border:none;background:transparent;color:var(--ink3);
+  font-size:17px;cursor:pointer;flex:none}
 html.mob #sheetbar button i{font-style:normal;display:inline-block;line-height:1}
 /* 抽屉收起时的悬浮入口（左下角，与右侧工具列对称） */
 html.mob #fabbar{display:flex;position:absolute;left:12px;bottom:calc(14px + env(safe-area-inset-bottom));
@@ -981,10 +985,8 @@ html.mob #tools #collapse{display:none}   /* 与左下悬浮入口重复 */
 /* 结果滚动 + 实时/航线明细表格横向滚动 */
 html.mob #res{-webkit-overflow-scrolling:touch;padding:8px 10px 14px}
 /* 手机端结果最大化（mobile_patch.py） */
-html.mob body.res-max #panel{max-height:none;height:calc(100vh - 56px - env(safe-area-inset-top));height:calc(100dvh - 56px - env(safe-area-inset-top))}
-html.mob body.res-max #ctrl{display:none}
-html.mob body.res-max #ctrlbar{display:none}
-html.mob #sheetbar #resbig{width:30px;height:30px;border:none;background:transparent;color:var(--ink3);font-size:15px;cursor:pointer;flex:none;line-height:1}
+/* 控制区收起（点「筛选与查询」整行）→ 抽屉撑满顶栏以下，结果区独占 */
+html.mob body.ctrl-off #panel{max-height:none;height:calc(100vh - 56px - env(safe-area-inset-top));height:calc(100dvh - 56px - env(safe-area-inset-top))}
 html.mob #liveout table,html.mob #arcdetail table{display:block;overflow-x:auto;white-space:nowrap}
 html.mob #stat{padding:6px 12px 8px}
 html.mob #stat .sr{font-size:11.5px}
@@ -1018,7 +1020,7 @@ html.mob #tools #collapse{display:none}
 <div id="backdrop"></div>
 
 <div id="panel">
-  <div id="sheetbar"><i></i><button id="resbig" aria-label="结果区放大 / 还原"><i>⌃</i></button><button id="sheetclose" aria-label="收起面板">✕</button></div>
+  <div id="sheetbar"><i></i><button id="sheetclose" aria-label="收起面板">✕</button></div>
   <div id="ctrlbar"><button id="ctrltog"><i>▾</i> 筛选与查询</button><span id="ctrlsum"></span></div>
   <div id="ctrl">
     <div class="row">
@@ -1219,20 +1221,19 @@ function addRegion(side,k,v){
   toast((side==="f"?"✈ 出发":"◉ 到达")+(added?" ＋ ":" － ")+v
     +"　｜ 已选 "+arr.length+" 个",1900);
   apply();
-  if(added) openSheetIfMobile(!!matchSpans().length);   // 手机端：选了出发/到达就弹出结果抽屉（有结果直接最大化）
+  // 手机端：选了出发/到达就弹出结果抽屉；出发+到达都选了且有命中才收起控制区
+  //（只选了一边就收起，用户还得再展开去选另一边）
+  if(added) openSheetIfMobile(S.f.length>0 && S.t.length>0 && matchSpans().length>0);
 }
-function openSheetIfMobile(maxRes){
+/* 手机端弹出抽屉；collapse=true 时顺带收起控制区（结果区独占），
+   用户点「筛选与查询」整行即可展开——不再有右上角小箭头 */
+function openSheetIfMobile(collapse){
   if(!isMob()) return;
   document.body.classList.add("panel-open");
-  setResMax(!!maxRes);
-}
-function setResMax(on){
-  document.body.classList.toggle("res-max", on);
-  const b=$("#resbig"); if(b){ const i=b.querySelector("i"); if(i) i.textContent = on?"⌄":"⌃"; }
+  if(collapse && window.__setCtrl) window.__setCtrl(true);
 }
 function closeSheet(){
   document.body.classList.remove("panel-open");
-  setResMax(false);   // 下次打开回到带控制区的常规态
 }
 function dayNum(iso){ return Math.round((new Date(iso+"T00:00:00")-new Date(D.min_date+"T00:00:00"))/86400000); }
 function winDays(){
@@ -1991,7 +1992,10 @@ function bindCtrl(){
     const s=$("#ctrlsum");
     if(s) s.textContent=off?("已收起 · "+(filterTags().length||0)+" 项条件"):"";
   };
-  $("#ctrltog").addEventListener("click",()=>setCtrl(!document.body.classList.contains("ctrl-off")));
+  const toggleCtrl=()=>setCtrl(!document.body.classList.contains("ctrl-off"));
+  $("#ctrltog").addEventListener("click",toggleCtrl);
+  /* 手机端整行（含右侧"已收起 · N 项条件"）都可点，目标大 */
+  $("#ctrlbar").addEventListener("click",e=>{ if(isMob() && !e.target.closest("#ctrltog")) toggleCtrl(); });
   $("#from").addEventListener("focus",()=>setCtrl(false));
   $("#to").addEventListener("focus",()=>setCtrl(false));
   window.__setCtrl=setCtrl;
@@ -2080,7 +2084,7 @@ function bindCtrl(){
     if(isMob()) document.body.classList.toggle("panel-open");
     else document.body.classList.toggle("collapsed");
   });
-  $("#fabbar").addEventListener("click",()=>{ document.body.dataset.resManual=""; document.body.classList.add("panel-open"); });
+  $("#fabbar").addEventListener("click",()=>{ if(window.__setCtrl) window.__setCtrl(false); document.body.classList.add("panel-open"); });
   $("#backdrop").addEventListener("click",closeSheet);
   /* 手机端抽屉：✕ 关闭 + 把手下拉关闭 */
   $("#sheetclose").addEventListener("click",closeSheet);
@@ -2275,12 +2279,13 @@ function liveProgress(st){
     + liveTables(st);
   $("#liveout").scrollIntoView({behavior:"smooth",block:"nearest"});
 }
-function liveResult(st){
+function liveResult(st, fromSnap){
   LAST_LIVE=st;
   $("#livecancel").style.display="none";
   LIVE.running=false; $("#live").disabled=false; updateHint();
   const s=st.summary||{};
   if(st.error) toast("❌ 查询失败："+st.error.slice(0,40),3600);
+  else if(fromSnap) toast("📡 连不上实时后端——以下为服务器定时快照，不是即时查询",3800);
   else if(s.flights) toast(`✅ 完成：${s.pairs??0} 城市对有票，共 ${s.flights} 个航班 余票≈${s.seats??0} 张`,4200);
   else if(st.lines.length) toast("查询完成：没有查到有票航班",3200);
   if(st.error){
@@ -2293,7 +2298,8 @@ function liveResult(st){
   let html="";
   if(Object.keys(s).length){
     html+=`<div class="sum">📊 实时统计：有票 <b>${s.pairs??0}</b> 城市对 ｜ 可换航班 <b>${s.flights??0}</b>
-      ｜ 余票 ≈<b>${s.seats??0}</b> 张 ｜ 查询 ${s.queried??0} 次 / ${s.seconds??0}s`+
+      ｜ 余票 ≈<b>${s.seats??0}</b> 张`+
+      (s.queried!=null?` ｜ 查询 ${s.queried} 次 / ${s.seconds??0}s`:"")+
       (s.cancelled?" ｜ <span style='color:var(--p666)'>已中断</span>":"")+"</div>";
   }
   html+=liveTables(st);
@@ -2302,7 +2308,49 @@ function liveResult(st){
   apply();   // 地图弧线高亮有票航线 + 列表徽章
   $("#liveout").scrollIntoView({behavior:"smooth",block:"start"});
   const hit=[...new Set((st.results||[]).filter(r=>(r.flights||[]).some(f=>fflPrice(f)!=null)).map(r=>r.fc+"→"+r.tc))];
-  if(hit.length) setTimeout(()=>toast("🗺 地图上发光的航线 = 查到有票："+hit.slice(0,4).join("、")+(hit.length>4?" 等":""),4200),400);
+  if(hit.length) setTimeout(()=>toast((fromSnap?"🗺 快照里有票的航线：":"🗺 地图上发光的航线 = 查到有票：")+hit.slice(0,4).join("、")+(hit.length>4?" 等":""),4200),400);
+}
+/* 连不上实时后端 → 用服务器定时快照兜底。
+   只展示与当前筛选（出发 / 到达 / 日期）匹配的航线；匹配不到就直说"没有"，
+   ⛔ 不拿无关的监控航线冒充查询结果；想看快照全部内容再点按钮 */
+function renderSnapFallback(headline){
+  const all=(SNAP.results||[]).filter(r=>(r.flights||[]).length);
+  const fc=S.f.length?citiesOfSel(S.f):null, tc=S.t.length?citiesOfSel(S.t):null;
+  const w=winDays();
+  const inRange=d=>{ if(!w) return true; const n=dayNum(d); return n>=w[0]&&n<=w[1]; };
+  const hit=all.filter(r=>(!fc||fc.has(r.fc))&&(!tc||tc.has(r.tc))&&inRange(r.date));
+  const route=S.f.map(x=>x.v).join("/")+" → "+S.t.map(x=>x.v).join("/");
+  const when=w?`（${S.d1.slice(5).replace("-","/")}~${S.d2.slice(5).replace("-","/")}）`:"";
+  const lan="__LANURL__", ts="__TSURL__";
+  const how=`要查即时 / 其他航线 / 其他日期，需连接本机 server.py——`+
+    (ts?`装了 Tailscale 的设备直接开 <a href="${ts}" style="color:#9cc4ff">${ts}</a>；`:"")+
+    (lan?`同一 Wi-Fi 直接开 <a href="${lan}" style="color:#9cc4ff">${lan}</a>；`:"")+
+    `或在能 SSH 的电脑执行 ssh -L 8000:127.0.0.1:8000 用户@服务器，再刷新本页。`;
+  const box=html=>`<div class="err" style="border-color:var(--ac);color:var(--ink2);background:var(--panel2)">${html}</div>`;
+  const summarize=rows=>{ const pairs=new Set(); let fl=0, seats=0;
+    for(const r of rows){ const f=(r.flights||[]).filter(x=>fflPrice(x)!=null); if(!f.length) continue;
+      pairs.add(r.fc+"→"+r.tc); fl+=f.length; seats+=f.reduce((a,x)=>a+(x.seats||0),0); }
+    return {pairs:pairs.size, flights:fl, seats:seats}; };
+  if(hit.length){
+    liveResult({results:hit, summary:summarize(hit), error:"", lines:[]}, true);
+    $("#liveout").insertAdjacentHTML("afterbegin", box(
+      `${headline}<br>📡 快照 ${SNAP.generated||"未知时间"} 服务器抓取（数据日期 ${SNAP.date||"—"}，每 30 分钟更新）：`+
+      `<b>与「${route}${when}」匹配 ${hit.length} 条航线</b>。`+
+      `<details style="margin-top:6px"><summary style="cursor:pointer;color:var(--ink3)">如何查即时 / 其他航线 / 其他日期？</summary>`+
+      `<div style="margin-top:4px">${how}</div></details>`));
+  }else{
+    $("#liveout").innerHTML=box(
+      `${headline}<br>⚠️ 最近快照（${SNAP.generated||"未知时间"} 抓取，数据日期 ${SNAP.date||"—"}）只覆盖服务器监控的 ${all.length} 条航线，`+
+      `<b>没有「${route}${when}」的数据</b>。底部「命中 N 个可售段」是离线底表统计，不是实时余票。${how}`)+
+      `<div style="padding:8px 2px 2px"><button class="linkbtn" id="snapAll" style="margin-top:0">↓ 仍要查看快照全部内容（${all.length} 条监控航线）</button></div>`;
+    $("#snapAll").addEventListener("click",()=>{
+      liveResult({results:all, summary:SNAP.summary||summarize(all), error:"", lines:[]}, true);
+      $("#liveout").insertAdjacentHTML("afterbegin", box(
+        `📡 以下是快照<b>全部内容</b>（${SNAP.generated||""} 抓取，数据日期 ${SNAP.date||""}）——与你的筛选「${route}${when}」无关。`));
+      $("#liveout").firstElementChild.scrollIntoView({behavior:"smooth",block:"start"});
+    });
+  }
+  $("#liveout").firstElementChild.scrollIntoView({behavior:"smooth",block:"start"});
 }
 /* API 基址：同源 → 已保存的自定义后端（?api= 或面板里填）→ 本机 8000（Pages/文件打开 + 本机后端） */
 let SNAP=null;                   // 服务器定时快照（web/live-snapshot.json），无后端时的保底数据
@@ -2366,16 +2414,8 @@ $("#live").addEventListener("click",async()=>{
     if(!b){
       const lan="__LANURL__", ts="__TSURL__";
       if(SNAP){
-        // 有定时快照 → 直接展示数据，附后端提示
-        liveResult({results:SNAP.results||[],summary:SNAP.summary||{},error:"",lines:[]});
-        $("#liveout").insertAdjacentHTML("afterbegin",
-          `<div class="err" style="border-color:var(--ac);color:var(--ink2)">
-           📡 以下是<b>最近一次自动快照</b>（${SNAP.generated||"未知时间"} 服务器抓取，每 30 分钟更新，数据为 ${SNAP.date||""}）。<br>
-           要查即时/其他航线/其他日期，需连接本机 server.py——
-           ${ts?`装了 Tailscale 的设备（手机/外网）直接开 <a href="${ts}" style="color:#9cc4ff">${ts}</a>；`:""}
-           ${lan?`同一 Wi-Fi 直接开 <a href="${lan}" style="color:#9cc4ff">${lan}</a>；`:""}
-           或任意能 SSH 的电脑执行 ssh -L 8000:127.0.0.1:8000 用户@服务器，再刷新本页（三种地址本页都会自动探测）。</div>`);
-        $("#liveout").scrollIntoView({behavior:"smooth",block:"nearest"});
+        // 有定时快照 → 只展示与你筛选匹配的部分，匹配不到明说
+        renderSnapFallback("这个在线网页（GitHub Pages）连不上实时服务——手机流量打开时属正常。");
         return;
       }
       $("#liveout").innerHTML=`<div class="err">❌ 这个在线网页连不了实时票——完整版就在你自己的服务器上。<br>
@@ -2407,10 +2447,7 @@ $("#live").addEventListener("click",async()=>{
   }catch{
     LIVE_API=null;   // 后端可能刚关掉，下次点击重新探测
     if(SNAP){
-      liveResult({results:SNAP.results||[],summary:SNAP.summary||{},error:"",lines:[]});
-      $("#liveout").insertAdjacentHTML("afterbegin",
-        `<div class="err" style="border-color:var(--ac);color:var(--ink2)">📡 后端连接断开（隧道断了或服务器没开）。先看最近快照（${SNAP.generated||""} 抓取，每 30 分钟更新）。<br>
-         要即时查询：装 Tailscale 的设备开 <a href="${"__TSURL__"}" style="color:#9cc4ff">${"__TSURL__"}</a>；同一 Wi-Fi 开 <a href="${"__LANURL__"}" style="color:#9cc4ff">${"__LANURL__"}</a>；或跑 ssh -L 8000:127.0.0.1:8000 用户@服务器后刷新重试。</div>`);
+      renderSnapFallback("📡 后端连接断开（隧道断了或服务器没开）。");
     }else{
       toast("❌ 连不上本机服务——请确认 server.py 还在运行",3200);
       $("#liveout").innerHTML='<div class="err">❌ 连不上本机服务（探测过的地址：同源 / Tailscale / 局域网 / 127.0.0.1 / localhost）。<br>确认 server.py 在运行；外网设备装 Tailscale 开 __TSURL__，或先建隧道 ssh -L 8000:127.0.0.1:8000 用户@服务器。</div>';
@@ -2506,7 +2543,7 @@ function countUp(el,n,ms=850){
   if(qp.get("direct")==="1"){ S.direct=true; $("#direct").checked=true; }
   const hasF=!!(q||S.d1||S.d2||S.prods.size||S.direct);
   apply({focus:hasF});
-  if(hasF) openSheetIfMobile(!!matchSpans().length);   // 手机端：带参数直达时弹出结果抽屉
+  if(hasF) openSheetIfMobile(S.f.length>0 && S.t.length>0 && matchSpans().length>0);   // 手机端：带参数直达时弹出结果抽屉
   // 恢复服务器上已有的实时查询结果（刷新页面后本地 LAST_LIVE 会丢）
   fetch("/api/live/status").then(r=>r.json()).then(st=>{
     if(st && (st.results||[]).length){
@@ -2527,29 +2564,6 @@ function countUp(el,n,ms=850){
 })();
 </script>
 
-<script>
-(function(){
-  if (window.__fflResBig) return; window.__fflResBig = 1;
-  var b = document.getElementById("resbig");
-  if (!b) return;
-  function mob(){ return document.documentElement.classList.contains("mob"); }
-  var autoTimer = 0;
-  function auto(){   /* 结果渲染后自动最大化（用户手动点过 ⌃/⌄ 就不再自动干扰） */
-    clearTimeout(autoTimer);
-    if (!mob() || !document.body.classList.contains("panel-open")) return;
-    if (document.body.dataset.resManual) return;
-    autoTimer = setTimeout(function(){ setResMax(true); }, 300);
-  }
-  b.addEventListener("click", function(){
-    document.body.dataset.resManual = "1";
-    setResMax(!document.body.classList.contains("res-max"));
-  });
-  var res = document.getElementById("liveout");   /* 只盯实时结果区：底表徽章注入 #reslist 不能触发 */
-  if (res && "MutationObserver" in window){
-    new MutationObserver(auto).observe(res, {childList: true, subtree: true});
-  }
-})();
-</script>
 <style>
 /* 内嵌思源宋体子集（构建时生成；空则回退系统宋体栈）。
    故意放在 body 末尾：这 580KB 若写在 head 里会阻塞渲染，手机要等整个
