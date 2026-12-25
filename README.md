@@ -85,7 +85,7 @@ python3 live.py --check                     # 验证取数通道（查一对，�
 python3 live.py 广东→云南 --date 2027-01-28 # 输出如：666 余8 ¥666 ｜ 2666 余3 ¥2666
 python3 live.py 广州→bj --fare both         # plus（会员专享）+ normal（普通票价）两档都查
 python3 live.py 广东→云南 --product 666,2666 --snapshot   # 只看这两档 + 快照对比
-python3 server.py                           # 本机页面服务（127.0.0.1:8000；公开页已不含查余票按钮）
+python3 server.py                           # 本机页面服务（127.0.0.1:8000；仅本机个人使用）
 ```
 
 - 档位识别：PLUS 专享端点 `ffl/airLowFareSearch` 返回的 `fareFamilyName` 带「666/2666 会员专享」标识
@@ -96,7 +96,7 @@ python3 server.py                           # 本机页面服务（127.0.0.1:800
 - CSV/快照分档位列：`余666 价666 余2666 价2666 …`，快照自动与上次对比新增/消失/变化
 - 接口实现参考 [shrekcg/hnair-fare-hawk](https://github.com/shrekcg/hnair-fare-hawk)（MIT）
 
-### 定时快照（个人链路，不再接到公开页）
+### 定时快照（个人链路，不接到公开页）
 
 服务器每 30 分钟（systemd user timer `ffl-snapshot.timer`）自动抓取 `data/watchlist.txt` 里的航线
 （每行一条，支持省/市/拼音/别名；每天查「明天」；行尾 `|666,2666` 可限定档位），
@@ -116,7 +116,7 @@ python3 server.py                           # 本机页面服务（127.0.0.1:800
 | https://cdn.jsdelivr.net/gh/Meng-taiyu/hna-feifeile@master/web/index.html | 国内镜像 ③ |
 
 > github.io 在部分运营商网络可达性差；打不开就按顺序换上面三个 jsDelivr 镜像
->（同一份文件，CDN 缓存可能让页面滞后；页面顶栏显示构建时间）。
+>（同一份文件，CDN 缓存可能让页面滞后约半天）。
 > 公开页只提供离线航线查询与静态热门难度标签，不提供实时余票查询。
 
 ```bash
@@ -144,7 +144,7 @@ python3 scripts/web_ui_check.py    # 前端回归自检：7 种设备 × 深/浅
 - **日期范围**：两个日期框（起~止），底表列表自动只显示窗口内的可飞段；快捷按钮（今天/明天/周六）点选当天
 - **主题**：深色（默认）/ 浅色两套一键切换，记忆在浏览器，`?theme=dark|light` 可直达；产品档位色经过 CVD 全对校验。
   已下线的 6 套主题配色另有归档，供后续微调参考
-- **实时余票不在公开页**：公开页已移除「查余票」按钮、本机后端探测与快照兜底 UI（FFL-TECH-017）；
+- **实时余票不在公开页**：公开页已移除本机实时查票按钮、后端探测与快照兜底 UI（FFL-TECH-017）；
   实时卡点查询请在本机用 `python3 live.py …` 或 `python3 server.py`（127.0.0.1:8000，仅监听回环）；
   页面只保留离线航线查询、筛选与静态热门航线抢票难度标签。
 
