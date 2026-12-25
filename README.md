@@ -96,13 +96,11 @@ python3 server.py                           # 本机页面服务（127.0.0.1:800
 - CSV/快照分档位列：`余666 价666 余2666 价2666 …`，快照自动与上次对比新增/消失/变化
 - 接口实现参考 [shrekcg/hnair-fare-hawk](https://github.com/shrekcg/hnair-fare-hawk)（MIT）
 
-### 定时快照（个人链路，不接到公开页）
+### 公开实时快照已下线
 
-服务器每 30 分钟（systemd user timer `ffl-snapshot.timer`）自动抓取 `data/watchlist.txt` 里的航线
-（每行一条，支持省/市/拼音/别名；每天查「明天」；行尾 `|666,2666` 可限定档位），
-结果写入 `web/live-snapshot.json`（脱敏白名单）并经发布闸门发布。公开页 `web/index.html` 已不再读取该文件、
-也不再探测本机后端——个人实时查票请用 `live.py` / `server.py` 本机入口。
-手动触发：`python3 scripts/live_snapshot.py`。
+原 30 分钟定时快照（`ffl-snapshot.timer` → `web/live-snapshot.json`）已于 2026-12-25 下线（FFL-SEC-003）：
+定时任务停用、公开文件与生成脚本已从公开仓移除。公开页只提供离线航线查询与静态「热门航线·抢票难度」标签；
+个人实时查票请在本机用 `live.py` / `server.py`（仅监听 127.0.0.1）。
 
 ## 交互地图「鹿途」（推荐入口）
 
