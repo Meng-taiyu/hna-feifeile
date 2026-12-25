@@ -85,7 +85,7 @@ python3 live.py --check                     # 验证取数通道（查一对，�
 python3 live.py 广东→云南 --date 2027-01-28 # 输出如：666 余8 ¥666 ｜ 2666 余3 ¥2666
 python3 live.py 广州→bj --fare both         # plus（会员专享）+ normal（普通票价）两档都查
 python3 live.py 广东→云南 --product 666,2666 --snapshot   # 只看这两档 + 快照对比
-python3 server.py                           # 网页版：地图页「查余票」按钮（127.0.0.1:8000）
+python3 server.py                           # 本机页面服务（127.0.0.1:8000；公开页已不含查余票按钮）
 ```
 
 - 档位识别：PLUS 专享端点 `ffl/airLowFareSearch` 返回的 `fareFamilyName` 带「666/2666 会员专享」标识
@@ -96,17 +96,17 @@ python3 server.py                           # 网页版：地图页「查余票�
 - CSV/快照分档位列：`余666 价666 余2666 价2666 …`，快照自动与上次对比新增/消失/变化
 - 接口实现参考 [shrekcg/hnair-fare-hawk](https://github.com/shrekcg/hnair-fare-hawk)（MIT）
 
-### 手机流量 / 任何网络：定时快照自动上官网
+### 定时快照（个人链路，不再接到公开页）
 
 服务器每 30 分钟（systemd user timer `ffl-snapshot.timer`）自动抓取 `data/watchlist.txt` 里的航线
 （每行一条，支持省/市/拼音/别名；每天查「明天」；行尾 `|666,2666` 可限定档位），
-结果推送到 GitHub Pages——**手机流量直接开在线网站就能看最近一次的实时余票快照**（标注抓取时间），
-无需连接服务器后端。在线网站点「查余票」连不上后端时，会展示与当前筛选匹配的定时快照（匹配不到会明确说明，不拿无关航线冒充结果）。
+结果写入 `web/live-snapshot.json`（脱敏白名单）并经发布闸门发布。公开页 `web/index.html` 已不再读取该文件、
+也不再探测本机后端——个人实时查票请用 `live.py` / `server.py` 本机入口。
 手动触发：`python3 scripts/live_snapshot.py`。
 
 ## 交互地图「鹿途」（推荐入口）
 
-**在线地址（手机流量可看，含定时实时快照）**：
+**在线地址**：
 
 | 入口 | 说明 |
 |---|---|
@@ -116,8 +116,8 @@ python3 server.py                           # 网页版：地图页「查余票�
 | https://cdn.jsdelivr.net/gh/Meng-taiyu/hna-feifeile@master/web/index.html | 国内镜像 ③ |
 
 > github.io 在部分运营商网络可达性差；打不开就按顺序换上面三个 jsDelivr 镜像
->（同一份文件，CDN 缓存会导致实时快照数据最长滞后约半天，页面有标注抓取时间）。
-> 实时「按需查询」仍需 `server.py` 后端，见上文实时查票一节。
+>（同一份文件，CDN 缓存可能让页面滞后；页面顶栏显示构建时间）。
+> 公开页只提供离线航线查询与静态热门难度标签，不提供实时余票查询。
 
 ```bash
 /usr/bin/python3 build_web.py      # 数据更新后重建（务必用系统 python：miniconda 的 python3 没装 pypinyin，会静默丢拼音索引）
@@ -144,12 +144,11 @@ python3 scripts/web_ui_check.py    # 前端回归自检：7 种设备 × 深/浅
 - **日期范围**：两个日期框（起~止），底表列表自动只显示窗口内的可飞段；快捷按钮（今天/明天/周六）点选当天
 - **主题**：深色（默认）/ 浅色两套一键切换，记忆在浏览器，`?theme=dark|light` 可直达；产品档位色经过 CVD 全对校验。
   已下线的 6 套主题配色另有归档，供后续微调参考
-- **实时余票**（需本机后端）：面板「查余票」按钮 → 按当前筛选（含多选与日期范围）逐机场对×逐天调官方订票接口
-  - 后端：`python3 server.py`（127.0.0.1:8000，静态页 + `/api/live/start|status|cancel`，30s 频控、单任务 60 次上限）
-  - 取数：免登录优先，不依赖本人账号；登录票据 `data/curl.txt` 仅保底用（**已在 .gitignore**），失效时页面会提示重抓
-  - 结果注入：底表列表行内直接标注「日期 余票N ¥P」徽章；面板下方给完整表格与统计汇总；可勾选「保存结果」对比趋势
+- **实时余票不在公开页**：公开页已移除「查余票」按钮、本机后端探测与快照兜底 UI（FFL-TECH-017）；
+  实时卡点查询请在本机用 `python3 live.py …` 或 `python3 server.py`（127.0.0.1:8000，仅监听回环）；
+  页面只保留离线航线查询、筛选与静态热门航线抢票难度标签。
 
-## 实时余票 CLI（server 之外也可单独用）
+## 实时余票 CLI（本机个人工具）
 
 ```bash
 python3 live.py 广东→云南 --date 2027-01-20~2027-02-05   # 模糊搜索 + 日期范围
